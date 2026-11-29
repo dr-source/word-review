@@ -10,6 +10,7 @@ import {
 } from '../utils/profile'
 import { sentenceFor } from '../utils/sentences'
 import { coreMean } from '../utils/distractors'
+import { unitKey, unitLabel } from '../utils/units'
 
 // 缓存格式变了就换前缀，避免老缓存里没有例句/单元
 const CACHE_PREFIX = 'cache_words_v3_'
@@ -93,6 +94,8 @@ export const useWordStore = defineStore('word', () => {
   const dailySize = ref(settings.dailySize)
   const shuffleMode = ref(settings.shuffle)
   const task = ref(null) // { date, ids, size, bookId }
+  // 背记/抽查的作用范围：{type:'task'} 今日任务 / {type:'unit',unit} 某单元 / {type:'page',page} 整本第几页
+  const scope = ref({ type: 'task' })
   // 今日已学词 id 的响应式快照：localStorage 本身不响应，写完必须同步一次
   const studiedIds = ref(getTodayStudiedIds())
 
@@ -160,6 +163,69 @@ export const useWordStore = defineStore('word', () => {
     return studiedIds.value.filter(id => ids.has(id)).length
   })
 
+  /** 整本按每日任务量能分成几页（无单元词本的翻页用） */
+  const scopePageCount = computed(() =>
+    Math.max(1, Math.ceil(wordList.value.length / Math.max(1, dailySize.value)))
+  )
+  const scopePage = computed(() =>
+    Math.min(scopePageCount.value, Math.max(1, Math.round(Number(scope.value?.page) || 1)))
+  )
+
+  /** 某单元整本全部词；乱序时用固定种子，保证几个模式顺序一致 */
+  function wordsOfUnit(unit) {
+    const key = unitKey(unit)
+    const list = wordList.value.filter(w => unitKey(w.unit) === key)
+    if (!shuffleMode.value) return list
+    return seededShuffle(list, `${loadedBookId.value}_unit_${key}_${todayStr()}`)
+  }
+
+  /** 整本按词库顺序切页，每页 dailySize 词 */
+  function wordsOfPage(n) {
+    const size = Math.max(1, dailySize.value)
+    const list = wordList.value.slice((n - 1) * size, n * size)
+    if (!shuffleMode.value) return list
+    return seededShuffle(list, `${loadedBookId.value}_page_${n}_${todayStr()}`)
+  }
+
+  /** 当前范围要背的词：单元 / 分页 / 今日任务 */
+  const scopeWords = computed(() => {
+    const s = scope.value || {}
+    if (s.type === 'unit') return wordsOfUnit(s.unit)
+    if (s.type === 'page') return wordsOfPage(scopePage.value)
+    return taskWords.value
+  })
+  const scopeSize = computed(() => scopeWords.value.length)
+  const scopeDoneCount = computed(() => {
+    const ids = new Set(scopeWords.value.map(w => w.id))
+    return studiedIds.value.filter(id => ids.has(id)).length
+  })
+  const scopeLabel = computed(() => {
+    const s = scope.value || {}
+    if (s.type === 'unit') return unitLabel(s.unit)
+    if (s.type === 'page') return `第 ${scopePage.value} 页`
+    return '今日任务'
+  })
+
+  function setScope(next) {
+    if (!next || next.type === 'task') {
+      scope.value = { type: 'task' }
+    } else if (next.type === 'unit') {
+      scope.value = { type: 'unit', unit: String(next.unit ?? '').trim() }
+    } else if (next.type === 'page') {
+      scope.value = {
+        type: 'page',
+        page: Math.min(scopePageCount.value, Math.max(1, Math.round(Number(next.page) || 1)))
+      }
+    } else {
+      scope.value = { type: 'task' }
+    }
+    return scope.value
+  }
+
+  function resetScope() {
+    scope.value = { type: 'task' }
+  }
+
   /** 从 localStorage 恢复缓存 */
   function restoreCache(bookId) {
     try {
@@ -183,6 +249,7 @@ export const useWordStore = defineStore('word', () => {
   async function loadWords(bookId) {
     if (!bookId) return
     if (loadedBookId.value === bookId && wordList.value.length) return
+    resetScope()
     const hasCache = restoreCache(bookId)
     if (hasCache) {
       loadWordsFromServer(bookId)
@@ -510,6 +577,8 @@ export const useWordStore = defineStore('word', () => {
   return {
     wordList, rawWords, studyQueue, currentStudyWord, showAnswer, loading, studyFilter,
     dailySize, shuffleMode, task, taskWords, taskSize, taskDoneCount, studiedIds,
+    scope, scopeWords, scopeSize, scopeDoneCount, scopeLabel, scopePage, scopePageCount,
+    setScope, resetScope,
     reviewCount, wrongWordList,
     loadWords, addWord, batchAddWords, deleteWord,
     markRight, markHard, markWrong,

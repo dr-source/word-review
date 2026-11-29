@@ -3,7 +3,7 @@
     <div v-if="currentWord" class="study-container">
       <div class="study-header">
         <div class="progress-info">
-          <span class="progress-badge">今日任务 {{ studiedCount }}/{{ totalCount }}</span>
+          <span class="progress-badge">{{ wordStore.scopeLabel }} {{ studiedCount }}/{{ totalCount }}</span>
           <span class="progress-text review-tag" v-if="isReview">回顾</span>
           <span class="progress-text" v-else-if="currentWord.learnLevel === 0">新词</span>
           <span class="progress-text" v-else>复习</span>
@@ -61,7 +61,7 @@
     <el-empty v-else-if="loading" description="加载中..." />
     <template v-else-if="totalCount > 0">
       <Fireworks :active="showFireworks" />
-      <el-empty description="今日任务已全部完成 🎉">
+      <el-empty :description="`${wordStore.scopeLabel}已全部完成 🎉`">
         <div class="encouragement">
           <p class="encourage-main">{{ encouragement }}</p>
           <p class="encourage-extra">{{ extra }}</p>
@@ -70,7 +70,7 @@
       </el-empty>
     </template>
     <el-empty v-else description="今天还没有待背的单词">
-      <el-button type="primary" @click="restart">生成今日任务</el-button>
+      <el-button type="primary" @click="restart">{{ wordStore.scope?.type === 'task' ? '生成今日任务' : '重新开始' }}</el-button>
       <el-button @click="router.push('/books')">去添加单词</el-button>
     </el-empty>
   </div>
@@ -124,6 +124,8 @@ const progressPercent = computed(() => {
 const encouragement = MAIN_ENCOURAGEMENT
 const extra = pickExtra(todayStr())
 const isReview = computed(() => {
+  const s = wordStore.scope?.type
+  if (s === 'unit' || s === 'page') return false
   const reviewIds = wordStore.task?.reviewIds || []
   return !!currentWord.value && reviewIds.includes(currentWord.value.id)
 })
@@ -153,7 +155,8 @@ async function startStudy() {
     source = wordStore.wordList.filter(w => w.wrong)
   } else {
     wordStore.ensureDailyTask(props.bookId)
-    source = wordStore.taskWords
+    // 范围由 store 决定：今日任务 / 某单元 / 整本第几页，四个模式共用
+    source = wordStore.scopeWords
   }
 
   queue.value = source.map(w => ({ ...w }))

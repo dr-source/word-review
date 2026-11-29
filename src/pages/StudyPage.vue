@@ -5,7 +5,7 @@
       <div class="student-info">
         <span class="student-label">学生：</span>
         <strong class="student-name">{{ studentStore.currentName }}</strong>
-        <el-tag size="small" type="info">今日任务 {{ wordStore.taskDoneCount }}/{{ wordStore.taskSize }} 词</el-tag>
+        <el-tag size="small" type="info">{{ wordStore.scopeLabel }} {{ wordStore.scopeDoneCount }}/{{ wordStore.scopeSize }} 词</el-tag>
         <el-tag v-if="wordStore.shuffleMode" size="small" type="warning">乱序</el-tag>
       </div>
       <el-button size="small" text @click="router.push('/students')">切换学生</el-button>
@@ -28,6 +28,49 @@
       >
         📚 {{ bookStore.currentBook.name || '选择词本' }}
       </el-button>
+    </div>
+
+    <!-- 学习范围：按单元切，或者整本按页翻；四种模式都跟着这个范围走 -->
+    <div v-if="bookStore.currentBookId" class="scope-bar">
+      <template v-if="unitGroups.length > 1">
+        <button
+          class="scope-tab"
+          :class="{ active: wordStore.scope?.type === 'task' }"
+          data-scope="today"
+          @click="pickScope({ type: 'task' })"
+        >
+          今日任务
+        </button>
+        <button
+          v-for="g in unitGroups"
+          :key="g.key"
+          class="scope-tab"
+          :class="{ active: wordStore.scope?.type === 'unit' && scopeUnitKey === g.key }"
+          :data-scope="g.key"
+          @click="pickScope({ type: 'unit', unit: g.unit })"
+        >
+          {{ g.label }}<span class="scope-count">{{ g.rows.length }}</span>
+        </button>
+      </template>
+      <template v-else>
+        <button
+          class="scope-tab"
+          :class="{ active: !currentPage }"
+          data-scope="today"
+          @click="pickScope({ type: 'task' })"
+        >
+          今日任务
+        </button>
+        <button class="scope-tab pager-btn" :disabled="!currentPage" @click="prevPage">◀ 上一页</button>
+        <span class="scope-page">{{ pagerText }}</span>
+        <button
+          class="scope-tab pager-btn"
+          :disabled="currentPage >= wordStore.scopePageCount"
+          @click="nextPage"
+        >
+          下一页 ▶
+        </button>
+      </template>
     </div>
 
     <!-- 每日任务设置：四种模式共用同一批词 -->
@@ -70,7 +113,7 @@
         <el-button size="small" @click="regenerate">重新生成今日任务</el-button>
       </div>
       <p class="task-tip">
-        翻卡背记、选择、拼写、完形使用的是同一批任务单词、同一个顺序；开启乱序后当天顺序固定，四种模式仍然对得上。
+        四种模式背的是同一个范围（今日任务 / 所选单元 / 所选页），顺序也一致；开启乱序后当天顺序固定，四种模式仍然对得上。
       </p>
     </el-card>
 
@@ -111,8 +154,8 @@
 
     <!-- 每天背的这批词单独一页做成表格（带中文、音标、音节） -->
     <div v-if="bookStore.currentBookId" class="entry-row">
-      <el-button class="entry-daily" @click="router.push('/daily-words')">
-        📖 今日单词表（{{ wordStore.taskWords.length }} 词 + 中文释义）
+      <el-button class="entry-daily" @click="goDaily">
+        📖 今日单词表（{{ wordStore.scopeWords.length }} 词 + 中文释义）
       </el-button>
       <el-button class="entry-exam" @click="router.push('/exam')">📄 100 词测试卷</el-button>
     </div>
@@ -138,18 +181,20 @@
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, onMounted, nextTick } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { useBookStore } from '../stores/bookStore'
 import { useWordStore } from '../stores/wordStore'
 import { useStudentStore } from '../stores/studentStore'
 import { isSoundOn, setSoundOn } from '../composables/useSound'
+import { groupByUnit, unitKey } from '../utils/units'
 import FlashcardMode from '../components/FlashcardMode.vue'
 import QuizMode from '../components/QuizMode.vue'
 import SpellingMode from '../components/SpellingMode.vue'
 import ClozeMode from '../components/ClozeMode.vue'
 
 const router = useRouter()
+const route = useRoute()
 const bookStore = useBookStore()
 const wordStore = useWordStore()
 const studentStore = useStudentStore()
@@ -160,6 +205,65 @@ const tempBookId = ref('')
 // 任务变化时让各模式组件重新挂载，立刻读到新的任务
 const taskKey = ref(0)
 
+/** 词本里有几个单元：一组（未分单元）就改用整本翻页 */
+const unitGroups = computed(() => (wordStore.wordList.length ? groupByUnit(wordStore.wordList) : []))
+const scopeUnitKey = computed(() => unitKey(wordStore.scope?.unit))
+/** 0 = 今日任务，>0 = 整本第几页；翻页按钮沿用同一个口径 */
+const currentPage = computed(() => (wordStore.scope?.type === 'page' ? wordStore.scopePage : 0))
+const pagerText = computed(() => {
+  if (!currentPage.value) {
+    return `整本 ${wordStore.wordList.length} 词（每页 ${wordStore.dailySize} 词）`
+  }
+  return `第 ${currentPage.value} / ${wordStore.scopePageCount} 页 · ${wordStore.scopeSize} 词`
+})
+
+/** 当前范围写进 query，刷新/复制链接后还是同一个单元或同一页 */
+function scopeQuery() {
+  const s = wordStore.scope || {}
+  if (s.type === 'unit') return { unit: s.unit === '' ? 'none' : s.unit }
+  if (s.type === 'page') return { page: String(wordStore.scopePage) }
+  return {}
+}
+
+function pickScope(next) {
+  wordStore.setScope(next)
+  router.replace({ path: '/study', query: scopeQuery() })
+  taskKey.value++
+}
+
+function prevPage() {
+  const p = currentPage.value
+  if (p <= 1) {
+    pickScope({ type: 'task' })
+    return
+  }
+  pickScope({ type: 'page', page: p - 1 })
+}
+
+function nextPage() {
+  const p = currentPage.value
+  if (p >= wordStore.scopePageCount) return
+  pickScope({ type: 'page', page: p + 1 })
+}
+
+function goDaily() {
+  router.push({ path: '/daily-words', query: scopeQuery() })
+}
+
+/** 按 /study?unit=5 / /study?page=2 恢复范围，没有参数就回到今日任务 */
+function applyQueryScope() {
+  const q = route.query
+  if (q.unit !== undefined && q.unit !== null) {
+    wordStore.setScope({ type: 'unit', unit: q.unit === 'none' ? '' : q.unit })
+  } else if (q.page !== undefined && q.page !== null) {
+    wordStore.setScope({ type: 'page', page: Number(q.page) })
+  } else {
+    wordStore.resetScope()
+    return false
+  }
+  return true
+}
+
 onMounted(async () => {
   if (!bookStore.bookList.length) await bookStore.loadBooks()
   if (!bookStore.currentBookId && bookStore.bookList.length) {
@@ -169,12 +273,20 @@ onMounted(async () => {
     await wordStore.loadWords(bookStore.currentBookId)
     wordStore.ensureDailyTask(bookStore.currentBookId)
   }
+  // 范围要等词库读完才能从 URL 恢复（分页要按整本词数夹取），
+  // 所以背记组件首挂载时可能还拿着今日任务：恢复完范围再让它重挂一次
+  if (applyQueryScope()) taskKey.value++
   tempBookId.value = bookStore.currentBookId
 })
 
 function applyDailySize(size) {
   wordStore.setDailySize(size)
   wordStore.regenerateTask(bookStore.currentBookId)
+  // 改每页词数后页数会变，把当前页夹回有效范围
+  if (wordStore.scope?.type === 'page') {
+    wordStore.setScope({ type: 'page', page: wordStore.scopePage })
+    router.replace({ path: '/study', query: scopeQuery() })
+  }
   taskKey.value++
 }
 
@@ -198,6 +310,9 @@ async function confirmBook() {
     bookStore.selectBook(tempBookId.value)
     await wordStore.loadWords(tempBookId.value)
     wordStore.ensureDailyTask(tempBookId.value)
+    // 换词本后单元/分页都不再对应当前词库，直接回今日任务
+    wordStore.resetScope()
+    router.replace({ path: '/study' })
     taskKey.value++
   }
   showBookSelector.value = false
@@ -245,6 +360,47 @@ async function confirmBook() {
 }
 .task-settings {
   margin-bottom: 16px;
+}
+/* 学习范围：单元标签 / 整本翻页 */
+.scope-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.scope-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  background: white;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.scope-tab.active {
+  color: white;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.scope-tab:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.scope-count {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+.scope-tab.active .scope-count {
+  color: rgba(255, 255, 255, 0.85);
+}
+.scope-page {
+  font-size: 12px;
+  color: var(--color-text-muted);
 }
 .task-row {
   display: flex;

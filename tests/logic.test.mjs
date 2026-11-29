@@ -13,7 +13,7 @@ import { EXAM_SIZE, examGrade, pickExamWords } from '../src/utils/exam.js'
 import { maskSentence } from '../src/utils/cloze.js'
 import { LocalStore, EXAM_BOOK_NAME, GRADE8_BOOK_NAME } from '../src/utils/localStore.js'
 import { sentenceFor } from '../src/utils/sentences.js'
-import { groupByUnit, pickUnitGroup, unitLabel } from '../src/utils/units.js'
+import { groupByUnit, pickUnitGroup, unitLabel, unitKey } from '../src/utils/units.js'
 import middleSchoolWords from '../src/utils/middleSchoolWords.json' with { type: 'json' }
 import grade8Words from '../src/utils/grade8Words.json' with { type: 'json' }
 import {
@@ -859,6 +859,117 @@ reset()
   eq(priorityIds.slice().sort(), ids.slice().sort(), '错题本能直接当测试卷的优先清单')
   const paper = pickExamWords(wordStore.wordList, 30, Math.random, { priorityIds })
   ok(ids.every(id => paper.some(w => w.id === id)), '从错题本抽出的清单每卷都覆盖到')
+}
+
+// ------------------------------------------- 24. 学习范围：单元 / 分页
+section('24. 学习范围：单元 / 分页')
+reset()
+{
+  eq(unitKey(''), 'none', '空单元号归一成 none')
+  eq(unitKey('   '), 'none', '纯空格也算没单元号')
+  eq(unitKey(undefined), 'none', '缺字段算没单元号')
+  eq(unitKey(null), 'none', 'null 算没单元号')
+  eq(unitKey(' 5 '), '5', '单元号去空格')
+  eq(unitKey(3), '3', '纯数字单元号转成字符串')
+}
+
+reset()
+{
+  const { bookStore, wordStore } = await boot(GRADE8_BOOK_NAME)
+  wordStore.setShuffle(false)
+  wordStore.setDailySize(40)
+  wordStore.ensureDailyTask(bookStore.currentBookId)
+
+  // 默认范围 = 今日任务，老 API 不受影响
+  eq(wordStore.scope.type, 'task', '默认范围是今日任务')
+  eq(wordStore.scopeLabel, '今日任务', '默认范围标签')
+  eq(wordStore.scopeWords.map(w => w.id), wordStore.taskWords.map(w => w.id),
+    '默认范围就是今日任务的那批词（顺序也一致）')
+  eq(wordStore.scopeSize, wordStore.taskSize, '默认范围词数 = 任务词数')
+  eq(wordStore.taskSize, 40, '每日 40 词时今日任务仍是 40 词')
+
+  // 切到 Unit 5：整本 66 词，不再被每日任务量截断
+  wordStore.setScope({ type: 'unit', unit: '5' })
+  eq(wordStore.scope.type, 'unit', '范围切到单元')
+  eq(wordStore.scopeLabel, 'Unit 5', '范围标签是 Unit 5')
+  eq(wordStore.scopeSize, 66, 'Unit 5 整本 66 词（不是当天的 40 词）')
+  ok(wordStore.scopeWords.every(w => unitKey(w.unit) === '5'), '范围内每个词都属于 Unit 5',
+    wordStore.scopeWords.filter(w => unitKey(w.unit) !== '5').slice(0, 3).map(w => w.word).join(','))
+  eq(new Set(wordStore.scopeWords.map(w => w.id)).size, 66, '单元范围内没有重复词')
+  ok(wordStore.scopeWords.map(w => w.id).join() !== wordStore.taskWords.map(w => w.id).join(),
+    '单元范围不等于今日任务（抽查不会总从第一章开始）')
+
+  // 完成数跟着范围算
+  const taskIdSet = new Set(wordStore.task?.ids || [])
+  const outside = wordStore.scopeWords.find(w => !taskIdSet.has(w.id))
+  ok(!!outside, 'Unit 5 里有今天任务之外的词')
+  wordStore.markRight(outside.id)
+  eq(wordStore.scopeDoneCount, 1, '单元范围内的完成数 +1')
+  eq(wordStore.taskDoneCount, 0, '这个词不在今日任务里，任务完成数不变')
+
+  // 未分单元的 key 也能单独切
+  wordStore.setScope({ type: 'unit', unit: '  ' })
+  eq(wordStore.scopeLabel, '未分单元', '空单元号切到「未分单元」')
+
+  // 分页：整本按每日任务量切页
+  wordStore.setScope({ type: 'unit', unit: '5' })
+  wordStore.resetScope()
+  eq(wordStore.scopeLabel, '今日任务', 'resetScope 回到今日任务')
+  const size = wordStore.dailySize
+  wordStore.setScope({ type: 'page', page: 1 })
+  const p1 = wordStore.scopeWords.map(w => w.id)
+  eq(p1.length, size, '第 1 页正好一页词')
+  eq(p1, wordStore.wordList.slice(0, size).map(w => w.id), '第 1 页是词库开头那一批')
+  eq(wordStore.scopeLabel, '第 1 页', '分页范围标签')
+  wordStore.setScope({ type: 'page', page: 2 })
+  const p2 = wordStore.scopeWords.map(w => w.id)
+  eq(p2.length, size, '第 2 页也是一整页')
+  eq(p2, wordStore.wordList.slice(size, size * 2).map(w => w.id), '第 2 页接着第 1 页往下排')
+  eq(p2.filter(id => p1.includes(id)).length, 0, '第 1、2 页没有重复词')
+  eq([...p1, ...p2], wordStore.wordList.slice(0, size * 2).map(w => w.id), '两页合起来是词库前两页')
+  eq(wordStore.scopePageCount, Math.ceil(wordStore.wordList.length / size), '总页数按整本词数算')
+  eq(wordStore.scopePage, 2, '当前页号跟着范围走')
+  ok(wordStore.scopePageCount > 1, '整本词数多于一页（能往后翻）')
+
+  // 越界与非法参数都夹回有效范围
+  wordStore.setScope({ type: 'page', page: 999 })
+  eq(wordStore.scopePage, wordStore.scopePageCount, '页码超过末页就停在末页')
+  ok(wordStore.scopeSize > 0, '末页不是空页')
+  wordStore.setScope({ type: 'page', page: 0 })
+  eq(wordStore.scopePage, 1, '页码小于 1 就回到第 1 页')
+  wordStore.setScope({ type: 'page' })
+  eq(wordStore.scopePage, 1, '没给页码时默认第 1 页')
+  wordStore.setScope({ type: 'nonsense' })
+  eq(wordStore.scope.type, 'task', '未知范围退回今日任务')
+  wordStore.setScope(null)
+  eq(wordStore.scope.type, 'task', '空范围退回今日任务')
+
+  // 乱序开着时，同一范围的词一个不少、顺序稳定
+  wordStore.setShuffle(true)
+  wordStore.setScope({ type: 'unit', unit: '5' })
+  const shuffled = wordStore.scopeWords.map(w => w.id)
+  eq(shuffled.length, 66, '乱序下 Unit 5 还是 66 词')
+  eq(new Set(shuffled).size, 66, '乱序下不重不漏')
+  eq(wordStore.scopeWords.map(w => w.id), shuffled, '乱序下同一范围顺序固定（四种模式对得上）')
+  wordStore.resetScope()
+  eq(wordStore.scopeWords.map(w => w.id).length, 40, '乱序下今日任务仍是当天那 40 词')
+  wordStore.setShuffle(false)
+
+  // 换词本：范围回到今日任务，不会拿着上一个词本的单元号
+  wordStore.setScope({ type: 'unit', unit: '5' })
+  const other = bookStore.bookList.find(b => b.name.includes('中考必背2000'))
+  bookStore.selectBook(other.id)
+  await wordStore.loadWords(other.id)
+  eq(wordStore.scope.type, 'task', '换词本后范围重置为今日任务')
+
+  // 无单元词本：单元号为空时拿整本，「未分单元」表就是全书
+  ok(wordStore.wordList.every(w => !unitKey(w.unit) || unitKey(w.unit) === 'none'),
+    '中考 2000 词没有单元号')
+  wordStore.setScope({ type: 'unit', unit: '' })
+  eq(wordStore.scopeLabel, '未分单元', '无单元词本只有「未分单元」一个范围')
+  eq(wordStore.scopeSize, wordStore.wordList.length, '「未分单元」= 整本词数（能整本背）')
+  wordStore.setScope({ type: 'page', page: 3 })
+  eq(wordStore.scopeWords.length, wordStore.dailySize, '无单元词本第 3 页也是一整页')
 }
 
 console.log(`\n===== 逻辑自测结果：${pass} 通过，${fails.length} 失败 =====`)

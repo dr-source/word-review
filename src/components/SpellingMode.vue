@@ -2,7 +2,7 @@
   <div class="spelling-mode">
     <div class="spelling-header">
       <span class="mode-badge">✏️ 拼写模式</span>
-      <span class="spelling-progress">今日任务 {{ doneCount }}/{{ totalCount }}</span>
+      <span class="spelling-progress">{{ wordStore.scopeLabel }} {{ doneCount }}/{{ totalCount }}</span>
     </div>
     <el-progress :percentage="progressPct" :stroke-width="6" :show-text="false" color="#22C55E" />
 
@@ -43,7 +43,7 @@
     <el-empty v-else-if="loading" description="加载中..." />
     <template v-else-if="totalCount > 0">
       <Fireworks :active="showFireworks" />
-      <el-empty description="今日任务完成！">
+      <el-empty :description="`${wordStore.scopeLabel}完成！`">
         <div class="encouragement">
           <p class="encourage-main">{{ encouragement }}</p>
           <p class="encourage-extra">{{ extra }}</p>
@@ -143,8 +143,8 @@ async function init(bookId) {
     source = wordStore.wordList.filter(w => w.wrong && w.word)
   } else {
     wordStore.ensureDailyTask(bookId)
-    // 与翻卡背记、选择题使用同一批任务词与同一顺序
-    source = wordStore.taskWords.filter(w => w.word)
+    // 与翻卡背记、选择题使用同一批词与同顺序；范围（今日任务/单元/分页）由 store 决定
+    source = wordStore.scopeWords.filter(w => w.word)
   }
 
   queue.value = source.map(w => ({ ...w }))

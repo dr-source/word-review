@@ -100,7 +100,7 @@ function lastSeenOf(word) {
 }
 
 /**
- * 出题池：今天任务里的词优先，其次是最近几天见过的词，再用全库补，
+ * 出题池：当前范围（今日任务 / 单元 / 分页）里的词优先，其次是最近几天见过的词，再用全库补，
  * 这样选项多半是「昨天或今天刚背过」的词。
  */
 function buildCandidates() {
@@ -119,7 +119,10 @@ function buildCandidates() {
     ordered.push({ ...w, sentence, maskedText })
   }
 
-  wordStore.taskWords.forEach(push)
+  wordStore.scopeWords.forEach(push)
+  // 单元 / 分页范围：本范围内够出题就不再掺别的单元的词
+  const scoped = wordStore.scope?.type === 'unit' || wordStore.scope?.type === 'page'
+  if (scoped && ordered.length >= MAX_QUESTIONS) return ordered
   wordStore.wordList
     .filter(w => w.sentence && lastSeenOf(w) >= recentFrom && !taskIds.has(w.id))
     .sort((a, b) => lastSeenOf(b) - lastSeenOf(a))

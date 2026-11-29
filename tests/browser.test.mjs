@@ -2347,8 +2347,266 @@ section('17. 错词必现：每日任务、单词表、测试卷、错题本')
   await waitFor(`!!document.querySelector('.home-page .task-count')`, '错词必现：回首页')
 }
 
-// ================================================================ 18. 控制台
-section('18. 运行期控制台')
+// ================================================ 18. 按单元背记 / 抽查
+section('18. 按单元背记 / 抽查：选了 Unit 5 就从 Unit 5 开始')
+{
+  await navigate(`${BASE}/manifest.json`)
+  await evaluate('localStorage.clear()')
+  await navigate(`${BASE}/#/`)
+  await waitFor(`!!document.querySelector('.home-page .task-count')`, '单元范围：首次进入')
+
+  const unitBook = await evaluate(`
+    (() => {
+      const books = JSON.parse(localStorage.getItem('word_review_local_books') || '[]')
+      const hit = books.find(b => b.name === '2025秋八上英语单词表')
+      return hit ? hit.id : ''
+    })()
+  `)
+  ok('八上词本已种入（按单元背记的前提）', !!unitBook)
+
+  await evaluate(`
+    (() => {
+      const sid = localStorage.getItem('word_review_current_student')
+      localStorage.setItem('wr_' + sid + '_book', ${JSON.stringify(unitBook)})
+      localStorage.setItem('wr_' + sid + '_settings', JSON.stringify({ dailySize: 200, shuffle: false }))
+      localStorage.removeItem('wr_' + sid + '_tasks')
+      return true
+    })()
+  `)
+  await browser.send('Page.reload', {}, S)
+  await sleep(400)
+  await waitFor(`document.querySelector('.home-page .task-count')?.textContent.trim() === '0/200'`,
+    '单元范围：八上 200 词任务就绪')
+
+  // 期望值从词库自己算：整本 Unit 1 / Unit 5 各是哪些词（词库顺序 = created_at 稳定排序）
+  const units = await evaluate(`
+    (() => {
+      const book = ${JSON.stringify(unitBook)}
+      const byUnit = u => JSON.parse(localStorage.getItem('word_review_local_words') || '[]')
+        .filter(w => w.book_id === book)
+        .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+        .filter(w => String(w.unit) === u)
+        .map(w => w.word)
+      const u1 = byUnit('1')
+      const u5 = byUnit('5')
+      return { u1, u5 }
+    })()
+  `)
+  eq('整本 Unit 5 共 66 词、Unit 1 共 75 词', [units.u5.length, units.u1.length], [66, 75])
+
+  await go('/daily-words')
+  await waitFor(`document.querySelectorAll('.daily-words-page .unit-tab').length === 9`, '单元范围：单元标签')
+  await click('.daily-words-page .unit-tab[data-unit="5"]')
+  await waitFor(`document.querySelectorAll('.daily-words-page .unit-block').length === 1`, '单元范围：只看 Unit 5')
+  eq('单词表按钮改成「背记本单元」', await text('.daily-words-page .go-study'), '背记本单元')
+  eq('单元表头也有一个「背记本单元」入口', await text('.daily-words-page .unit-head .unit-study'), '背记本单元')
+
+  // 需求 1：从 Unit 5 点「背记本单元」进去，背的就是 Unit 5，不是 Unit 1
+  await click('.daily-words-page .go-study')
+  await waitFor(`!!document.querySelector('.flashcard-mode .word-text')`, '单元范围：进入背记')
+  await waitFor(`location.hash.includes('unit=5')`, '单元范围：hash 带 unit=5')
+  ok('地址栏带上 unit=5（刷新/复制链接还是这个单元）',
+    (await evaluate('location.hash')).includes('unit=5'), await evaluate('location.hash'))
+
+  eq('范围条选中 Unit 5', await evaluate(`document.querySelector('.scope-bar .scope-tab.active')?.dataset.scope || ''`), '5')
+  eq('范围条 = 今日任务 + 8 个单元', await count('.scope-bar .scope-tab'), 9)
+  const bar18 = await text('.student-bar')
+  ok('顶部计数写的是 Unit 5 全 66 词', bar18.includes('Unit 5 0/66 词'), bar18)
+  const badge18 = await text('.progress-badge')
+  ok('翻卡进度写 Unit 5 / 66 词', /^Unit 5 \d+\/66$/.test(badge18), badge18)
+  const card18 = await text('.flashcard-mode .word-text')
+  ok('翻卡首词来自 Unit 5', units.u5.includes(card18), `${card18} / Unit5 前三个：${units.u5.slice(0, 3).join(',')}`)
+  ok('翻卡首词不再是 Unit 1 的词', !units.u1.includes(card18), card18)
+  eq('翻卡首词就是 Unit 5 的第一个词', card18, units.u5[0])
+
+  // 抽查（选择 / 拼写）也在同一个范围里出题
+  await clickByText('.mode-selector .el-radio-button', '选择')
+  await waitFor(`!!document.querySelector('.quiz-mode .quiz-word')`, '单元范围：选择题渲染')
+  const quizWord18 = await text('.quiz-word')
+  ok('选择题也在 Unit 5 里出题', units.u5.includes(quizWord18), quizWord18)
+  const quizProg18 = await text('.quiz-progress')
+  ok('选择题进度写 Unit 5 全 66 词', /^Unit 5 \d+\/66$/.test(quizProg18), quizProg18)
+
+  await clickByText('.mode-selector .el-radio-button', '拼写')
+  await waitFor(`!!document.querySelector('.spelling-mode .mean-display')`, '单元范围：拼写渲染')
+  const spellProg18 = await text('.spelling-progress')
+  ok('拼写进度也写 Unit 5 全 66 词', /^Unit 5 \d+\/66$/.test(spellProg18), spellProg18)
+
+  // 切回「今日任务」：范围条一点就回今天的 200 词
+  await click('.scope-bar .scope-tab[data-scope="today"]')
+  await waitFor(`document.querySelector('.progress-badge')?.textContent.trim() === '今日任务 0/200'`,
+    '单元范围：切回今日任务')
+  eq('切回今日任务后地址栏不再带 unit', await evaluate(`location.hash.replace(/^#/, '')`), '/study')
+
+  // 需求 2：直接刷新到 /study?unit=5（比如从收藏/复制的链接进来）也要落在 Unit 5
+  await go('/study?unit=5')
+  await waitFor(`document.querySelector('.progress-badge')?.textContent.trim().startsWith('Unit 5 ')`,
+    '单元范围：URL 恢复 Unit 5')
+  const card18b = await text('.flashcard-mode .word-text')
+  ok('带 unit=5 重新进入，翻卡仍在 Unit 5', units.u5.includes(card18b), card18b)
+
+  // 单词表也会跟着范围走：从背记页点「今日单词表」回到同一个单元
+  await click('.entry-row .entry-daily')
+  await waitFor(`document.querySelectorAll('.daily-words-page .unit-block').length === 1`, '单元范围：单词表跟回 Unit 5')
+  eq('从背记页进单词表，选中的还是 Unit 5',
+    await evaluate(`document.querySelector('.daily-words-page .unit-tab.active')?.dataset.unit || ''`), '5')
+}
+
+// ============================================ 19. 无单元词本：整本翻页背记
+section('19. 无单元词本（中考 2000）翻页背记')
+{
+  const examBook = await evaluate(`
+    (() => {
+      const books = JSON.parse(localStorage.getItem('word_review_local_books') || '[]')
+      const hit = books.find(b => b.name === '中考必背2000英语词汇')
+      return hit ? { id: hit.id, name: hit.name } : null
+    })()
+  `)
+  ok('2000 词本已种入', !!examBook, JSON.stringify(examBook))
+
+  await evaluate(`
+    (() => {
+      const sid = localStorage.getItem('word_review_current_student')
+      localStorage.setItem('wr_' + sid + '_book', ${JSON.stringify(examBook.id)})
+      localStorage.setItem('wr_' + sid + '_settings', JSON.stringify({ dailySize: 40, shuffle: false }))
+      localStorage.removeItem('wr_' + sid + '_tasks')
+      return true
+    })()
+  `)
+  await browser.send('Page.reload', {}, S)
+  await sleep(400)
+  // 上一节停在单词表页，重载后还是那里；先回首页看新词本的今日任务
+  await waitFor(`!!document.querySelector('.app-sidebar')`, '翻页：重载后页面就绪')
+  await go('/')
+  await waitFor(`document.querySelector('.home-page .task-count')?.textContent.trim() === '0/40'`,
+    '翻页：2000 词本任务就绪')
+
+  // 期望值：整本按词库顺序切成 40 词一页
+  const exam = await evaluate(`
+    (() => {
+      const list = JSON.parse(localStorage.getItem('word_review_local_words') || '[]')
+        .filter(w => w.book_id === ${JSON.stringify(examBook.id)})
+        .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+        .map(w => w.word)
+      return {
+        total: list.length,
+        pages: Math.ceil(list.length / 40),
+        p1: list.slice(0, 40),
+        p2: list.slice(40, 80)
+      }
+    })()
+  `)
+  ok('2000 词本整本超过一页', exam.pages > 1, JSON.stringify({ total: exam.total, pages: exam.pages }))
+
+  await go('/daily-words')
+  await waitFor(`!!document.querySelector('.daily-words-page .page-pager')`, '翻页：出现翻页条')
+  eq('没有单元的词本不再显示单元标签', await count('.daily-words-page .unit-tab'), 0)
+  const pagerText0 = await text('.daily-words-page .pager-text')
+  ok('翻页条先告诉整本多少词、每页多少词',
+    pagerText0.includes(`整本 ${exam.total} 词`) && pagerText0.includes('每页 40 词'), pagerText0)
+  eq('默认还是今天的 40 词', await count('.daily-words-page .cell-word'), 40)
+  // 就地取「今天那批」：默认视图显示的就是今日任务，不依赖持久化的 task.ids
+  const todayView = await evaluate(`
+    (() => [...document.querySelectorAll('.daily-words-page .cell-word')]
+      .map(e => e.textContent.trim()))()
+  `)
+
+  // 需求 3：点「下一页」就能往后翻着看，不用永远只看今天那批
+  await clickByText('.daily-words-page .page-pager .pager-btn', '下一页')
+  await waitFor(`document.querySelector('.daily-words-page .unit-title')?.textContent.trim() === '第 1 页'`,
+    '翻页：翻到第 1 页')
+  const page1 = await evaluate(`
+    (() => [...document.querySelectorAll('.daily-words-page .cell-word')]
+      .map(e => e.textContent.trim()))()
+  `)
+  eq('第 1 页就是词库前 40 词', page1, exam.p1)
+
+  await clickByText('.daily-words-page .page-pager .pager-btn', '下一页')
+  await waitFor(`document.querySelector('.daily-words-page .unit-title')?.textContent.trim() === '第 2 页'`,
+    '翻页：翻到第 2 页')
+  const page2 = await evaluate(`
+    (() => [...document.querySelectorAll('.daily-words-page .cell-word')]
+      .map(e => e.textContent.trim()))()
+  `)
+  eq('第 2 页接着第 41–80 词（不重复第 1 页）', page2, exam.p2)
+  // 「今日」标签只标在今天任务里的词上：这一页和今天那批有重叠，重叠几个就标几个
+  const page2Today = exam.p2.filter(w => todayView.includes(w))
+  // 换页时整张表会重建，标签跟着这一页的词走：多一个少一个都算错
+  await waitFor(`document.querySelectorAll('.daily-words-page .tag-today').length === ${page2Today.length}`,
+    '翻页：「今日」标签只标在今天那批词上')
+  eq(`第 2 页的「今日」标签只标在今天任务里的词上（${page2Today.length} 个）`,
+    await count('.daily-words-page .tag-today'), page2Today.length)
+  eq('标签挂的确实是这一页的词',
+    await evaluate(`
+      (() => [...document.querySelectorAll('.daily-words-page .el-table__row')]
+        .filter(tr => tr.querySelector('.tag-today'))
+        .map(tr => tr.querySelector('.cell-word').textContent.trim()))()
+    `), page2Today)
+  ok('第 2 页不全是今天那批词（往后翻真的是新词）',
+    page2.some(w => !todayView.includes(w)),
+    JSON.stringify({ page2: page2.slice(0, 3), today: todayView.slice(0, 3) }))
+  ok('翻页文本写着第 2 / N 页',
+    (await text('.daily-words-page .pager-text')).includes(`第 2 / ${exam.pages} 页`),
+    await text('.daily-words-page .pager-text'))
+  eq('到第 2 页才出现「背记本页」按钮', await text('.daily-words-page .page-pager .go-page'), '背记本页')
+  eq('右上角按钮也换成「背记本页」', await text('.daily-words-page .go-study'), '背记本页')
+
+  // 背记第 2 页：四种模式都只背这 40 词
+  await click('.daily-words-page .page-pager .go-page')
+  await waitFor(`!!document.querySelector('.flashcard-mode .word-text')`, '翻页：进入背记')
+  await waitFor(`location.hash.includes('page=2')`, '翻页：hash 带 page=2')
+  ok('地址栏带上 page=2', (await evaluate('location.hash')).includes('page=2'), await evaluate('location.hash'))
+  const badge19 = await text('.progress-badge')
+  ok('翻卡进度写「第 2 页 / 40 词」', /^第 2 页 \d+\/40$/.test(badge19), badge19)
+  const bar19 = await text('.student-bar')
+  ok('顶部计数也是第 2 页 40 词', bar19.includes('第 2 页 0/40 词'), bar19)
+  eq('翻卡首词是第 2 页第一个词', await text('.flashcard-mode .word-text'), exam.p2[0])
+  ok('范围条没有单元标签（改用翻页）', await count('.scope-bar .scope-tab') === 3,
+    String(await count('.scope-bar .scope-tab')))
+  ok('范围条写着第 2 / N 页',
+    (await text('.scope-bar .scope-page')).includes(`第 2 / ${exam.pages} 页`),
+    await text('.scope-bar .scope-page'))
+
+  await clickByText('.mode-selector .el-radio-button', '选择')
+  await waitFor(`!!document.querySelector('.quiz-mode .quiz-word')`, '翻页：选择题渲染')
+  const quizWord19 = await text('.quiz-word')
+  ok('选择题也只考第 2 页的词', exam.p2.includes(quizWord19), quizWord19)
+  ok('选择题进度写第 2 页', /^第 2 页 \d+\/40$/.test(await text('.quiz-progress')), await text('.quiz-progress'))
+
+  // 「翻下一页背记」：在背记页直接往后翻
+  await clickByText('.scope-bar .pager-btn', '下一页')
+  await waitFor(`document.querySelector('.progress-badge')?.textContent.trim().startsWith('第 3 页')`,
+    '翻页：背记页翻到第 3 页')
+  eq('背记页翻页后首词是第 3 页第一个词',
+    await text('.flashcard-mode .word-text'),
+    (await evaluate(`
+      (() => {
+        const list = JSON.parse(localStorage.getItem('word_review_local_words') || '[]')
+          .filter(w => w.book_id === ${JSON.stringify(examBook.id)})
+          .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+          .map(w => w.word)
+        return list.slice(80, 120)
+      })()
+    `))[0])
+
+  // 往回翻：第 3 页 → 第 1 页 → 今日任务
+  await clickByText('.scope-bar .pager-btn', '上一页')
+  await waitFor(`document.querySelector('.progress-badge')?.textContent.trim().startsWith('第 2 页')`,
+    '翻页：退到第 2 页')
+  await clickByText('.scope-bar .pager-btn', '上一页')
+  await waitFor(`document.querySelector('.progress-badge')?.textContent.trim().startsWith('第 1 页')`,
+    '翻页：退到第 1 页')
+  await clickByText('.scope-bar .pager-btn', '上一页')
+  await waitFor(`document.querySelector('.progress-badge')?.textContent.trim() === '今日任务 0/40'`,
+    '翻页：退到今日任务')
+  eq('退回今日任务后地址栏不带 page', await evaluate(`location.hash.replace(/^#/, '')`), '/study')
+
+  await go('/')
+  await waitFor(`!!document.querySelector('.home-page .task-count')`, '翻页：回首页')
+}
+
+// ================================================================ 20. 控制台
+section('20. 运行期控制台')
 {
   ok('无 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '))
   if (consoleWarnings.length) console.log(`  INFO  出现 ${consoleWarnings.length} 条 warning：${consoleWarnings.slice(0, 3).join(' | ')}`)

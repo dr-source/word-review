@@ -3,7 +3,7 @@
     <div class="quiz-header">
       <span class="mode-badge">📝 选择题</span>
       <span class="quiz-streak" v-if="streak >= 2">🔥 {{ streak }} 连对</span>
-      <span class="quiz-progress">今日任务 {{ doneCount }}/{{ totalCount }}</span>
+      <span class="quiz-progress">{{ wordStore.scopeLabel }} {{ doneCount }}/{{ totalCount }}</span>
     </div>
     <el-progress :percentage="progressPct" :stroke-width="6" :show-text="false" color="#F59E0B" />
 
@@ -51,7 +51,7 @@
     <el-empty v-else-if="loading" description="加载中..." />
     <template v-else-if="totalCount > 0">
       <Fireworks :active="showFireworks" />
-      <el-empty description="今日任务完成！">
+      <el-empty :description="`${wordStore.scopeLabel}完成！`">
         <div class="encouragement">
           <p class="encourage-main">{{ encouragement }}</p>
           <p class="encourage-extra">{{ extra }}</p>
@@ -122,8 +122,8 @@ async function initQuiz(bookId) {
     source = wordStore.wordList.filter(w => w.wrong && w.mean)
   } else {
     wordStore.ensureDailyTask(bookId)
-    // 和翻卡背记同一批词、同一个顺序；乱序开关在 store 里统一生效
-    source = wordStore.taskWords.filter(w => w.mean)
+    // 和翻卡背记同一批词、同一个顺序；范围（今日任务/单元/分页）由 store 统一决定
+    source = wordStore.scopeWords.filter(w => w.mean)
   }
 
   queue.value = source.map(w => ({ ...w }))

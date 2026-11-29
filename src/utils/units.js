@@ -8,6 +8,14 @@ export function unitLabel(unit) {
   return n ? `Unit ${n}` : '未分单元'
 }
 
+/**
+ * 单元 key：分组、切换、按单元筛词都用它，保证三处口径一致。
+ * 没写单元号（中考 688 / 2000）统一算 'none'，能单独切过去。
+ */
+export function unitKey(unit) {
+  return String(unit ?? '').trim() || 'none'
+}
+
 /** rows → [{ key, label, unit, rows }]，单元号升序，未分单元的排最后 */
 export function groupByUnit(rows) {
   const map = new Map()

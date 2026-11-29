@@ -8,7 +8,7 @@
         </p>
       </div>
       <div class="head-actions">
-        <el-button size="small" class="go-study" @click="router.push('/study')">去背记</el-button>
+        <el-button size="small" class="go-study" @click="goStudy">{{ studyLabel }}</el-button>
         <el-button size="small" type="primary" class="go-exam" @click="router.push('/exam')">100 词测试卷</el-button>
       </div>
     </div>
@@ -21,11 +21,34 @@
         class="unit-tab"
         :class="{ active: activeUnit === t.key }"
         :data-unit="t.key"
-        @click="activeUnit = t.key"
+        @click="pickUnit(t.key)"
       >
         <span class="unit-tab-name">{{ t.label }}</span>
         <span class="unit-tab-count">{{ t.count }}</span>
       </button>
+    </div>
+
+    <!-- 没有单元的词本（中考高频 688 / 2000）：整本按每日任务量分页，可以往后翻着背 -->
+    <div v-if="unitTabs.length <= 1 && wordStore.wordList.length" class="page-pager">
+      <button
+        type="button"
+        class="pager-chip"
+        :class="{ active: !activePage }"
+        @click="activePage = 0"
+      >
+        今日任务
+      </button>
+      <button type="button" class="pager-btn" :disabled="!activePage" @click="prevPage">◀ 上一页</button>
+      <span class="pager-text">{{ pagerText }}</span>
+      <button
+        type="button"
+        class="pager-btn"
+        :disabled="activePage >= pageCount"
+        @click="nextPage"
+      >
+        下一页 ▶
+      </button>
+      <button v-if="activePage" type="button" class="pager-btn go-page" @click="goStudy">背记本页</button>
     </div>
 
     <div class="table-wrap">
@@ -34,8 +57,17 @@
           <div class="unit-head">
             <span class="unit-title">{{ g.label }}</span>
             <span class="unit-count">{{ g.rows.length }} 词</span>
+            <el-button
+              v-if="activeUnit !== 'today'"
+              size="small"
+              class="unit-study"
+              @click="goStudy"
+            >
+              背记本单元
+            </el-button>
           </div>
           <el-table
+            :key="tableKey(g)"
             :data="g.rows"
             stripe
             border
@@ -47,7 +79,7 @@
               <template #default="{ row }">
                 <div class="cell-word-row">
                   <span class="cell-word">{{ row.word }}</span>
-                  <el-tag v-if="row.today && activeUnit !== 'today'" size="small" class="tag-today">今日</el-tag>
+                  <el-tag v-if="row.today && !isTodayView" size="small" class="tag-today">今日</el-tag>
                   <el-tag v-if="row.review" size="small" type="warning">回顾</el-tag>
                   <el-tag v-if="row.wrong" size="small" type="danger" class="tag-wrong">错词复现</el-tag>
                 </div>
@@ -82,7 +114,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { useBookStore } from '../stores/bookStore'
 import { useWordStore } from '../stores/wordStore'
 import { useSpeech } from '../composables/useSpeech'
@@ -92,6 +124,7 @@ import { todayStr } from '../utils/profile'
 import { groupByUnit, pickUnitGroup } from '../utils/units'
 
 const router = useRouter()
+const route = useRoute()
 const bookStore = useBookStore()
 const wordStore = useWordStore()
 const { speak } = useSpeech()
@@ -130,6 +163,8 @@ const bookGroups = computed(() => groupByUnit(bookRows.value))
 
 /** 单元切换：'today' 看今天的任务，其余是整本书某个单元，点了就只看那一张表 */
 const activeUnit = ref('today')
+/** 无单元词本的页码：0 = 今日任务，>0 = 整本第几页（每页 dailySize 词） */
+const activePage = ref(0)
 const unitTabs = computed(() => (
   bookGroups.value.length > 1
     ? [
@@ -138,14 +173,77 @@ const unitTabs = computed(() => (
       ]
     : []
 ))
-const visibleGroups = computed(() => (
-  activeUnit.value === 'today'
+
+const pageCount = computed(() => Math.max(
+  1,
+  Math.ceil(wordStore.wordList.length / Math.max(1, wordStore.dailySize))
+))
+const pageRows = computed(() => {
+  const p = activePage.value
+  if (!p) return []
+  const size = Math.max(1, wordStore.dailySize)
+  return wordStore.wordList.slice((p - 1) * size, p * size).map(buildRow)
+})
+const isTodayView = computed(() => activeUnit.value === 'today' && !activePage.value)
+
+const visibleGroups = computed(() => {
+  if (activePage.value) {
+    return [{ key: 'page', label: `第 ${activePage.value} 页`, rows: pageRows.value }]
+  }
+  return activeUnit.value === 'today'
     ? todayGroups.value
     : pickUnitGroup(bookGroups.value, activeUnit.value)
-))
+})
+
+const pagerText = computed(() => {
+  if (!activePage.value) {
+    return `整本 ${wordStore.wordList.length} 词（每页 ${wordStore.dailySize} 词）`
+  }
+  return `第 ${activePage.value} / ${pageCount.value} 页 · ${pageRows.value.length} 词`
+})
+
+const studyLabel = computed(() => {
+  if (activePage.value) return '背记本页'
+  if (activeUnit.value !== 'today') return '背记本单元'
+  return '去背记'
+})
+
+/** 当前视图对应的背记范围 query，点「去背记」时带到 /study */
+function scopeQuery() {
+  if (activePage.value) return { page: String(activePage.value) }
+  if (activeUnit.value !== 'today') return { unit: activeUnit.value }
+  return {}
+}
+
+function goStudy() {
+  router.push({ path: '/study', query: scopeQuery() })
+}
+
+/** el-table 就地换 data 会留下上一页的标签节点，切范围时整表重建最省事 */
+function tableKey(g) {
+  return `${g.key}-${activePage.value || activeUnit.value}`
+}
+
+function pickUnit(key) {
+  activePage.value = 0
+  activeUnit.value = key
+}
+
+function prevPage() {
+  if (activePage.value <= 1) { activePage.value = 0; return }
+  activePage.value -= 1
+}
+
+function nextPage() {
+  if (activePage.value >= pageCount.value) return
+  activePage.value += 1
+}
 
 /** 非「今日任务」时，副标题要说明：这是整本书该单元的词，其中几个在今天的任务里 */
 const viewSub = computed(() => {
+  if (activePage.value) {
+    return `第 ${activePage.value} / ${pageCount.value} 页 · ${pageRows.value.length} 词（每页 ${wordStore.dailySize} 词）`
+  }
   if (activeUnit.value === 'today' || !visibleGroups.value.length) {
     return `共 ${todayRows.value.length} 词（每天 ${wordStore.dailySize} 词，可在「开始背诵」里调整）`
   }
@@ -160,7 +258,14 @@ watch(bookGroups, list => {
     activeUnit.value = 'today'
   }
 })
-watch(() => bookStore.currentBookId, () => { activeUnit.value = 'today' })
+watch(() => bookStore.currentBookId, () => {
+  activeUnit.value = 'today'
+  activePage.value = 0
+})
+// 每日任务量改了或换词本，页码可能超出范围，夹回来
+watch([pageCount, () => wordStore.wordList.length], () => {
+  if (activePage.value > pageCount.value) activePage.value = pageCount.value
+})
 
 onMounted(async () => {
   if (!bookStore.bookList.length) await bookStore.loadBooks()
@@ -170,6 +275,13 @@ onMounted(async () => {
   if (bookStore.currentBookId) {
     await wordStore.loadWords(bookStore.currentBookId)
     wordStore.ensureDailyTask(bookStore.currentBookId)
+  }
+  // 从背记页带过来的范围（/daily-words?unit=5、?page=2）直接定位到对应的表
+  const q = route.query
+  if (q.page !== undefined && q.page !== null) {
+    activePage.value = Math.min(pageCount.value, Math.max(1, Math.round(Number(q.page) || 1)))
+  } else if (q.unit !== undefined && q.unit !== null) {
+    activeUnit.value = String(q.unit)
   }
 })
 </script>
@@ -219,6 +331,36 @@ onMounted(async () => {
   color: var(--color-text-muted);
 }
 .unit-tab.active .unit-tab-count { color: rgba(255, 255, 255, .85); }
+/* 无单元词本的整本翻页条 */
+.page-pager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.pager-chip,
+.pager-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: white;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pager-chip.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: white;
+}
+.pager-btn:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary); }
+.pager-btn:disabled { opacity: .45; cursor: default; }
+.pager-text { font-size: 12px; color: var(--color-text-muted); }
+.unit-study { margin-left: auto; }
 .table-wrap {
   background: white;
   border: 1px solid var(--color-border);
