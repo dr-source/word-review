@@ -2452,8 +2452,141 @@ section('18. 按单元背记 / 抽查：选了 Unit 5 就从 Unit 5 开始')
     await evaluate(`document.querySelector('.daily-words-page .unit-tab.active')?.dataset.unit || ''`), '5')
 }
 
-// ============================================ 19. 无单元词本：整本翻页背记
-section('19. 无单元词本（中考 2000）翻页背记')
+// ================================= 19. 单元按每日词数分批：明天接着背剩余
+section('19. 单元按每日词数分批：设 20 词就只背 20 词，第二天接剩余')
+{
+  const unitBook = await evaluate(`
+    (() => {
+      const books = JSON.parse(localStorage.getItem('word_review_local_books') || '[]')
+      const hit = books.find(b => b.name === '2025秋八上英语单词表')
+      return hit ? hit.id : ''
+    })()
+  `)
+  ok('八上词本还在（分批的前提）', !!unitBook)
+  const u5 = await evaluate(`
+    JSON.parse(localStorage.getItem('word_review_local_words') || '[]')
+      .filter(w => w.book_id === ${JSON.stringify(unitBook)})
+      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+      .filter(w => String(w.unit) === '5')
+      .map(w => ({ id: w.id, word: w.word }))
+  `)
+  eq('Unit 5 共 66 词', u5.length, 66)
+
+  // 每日 20 词：Unit 5 该分 4 批，今天只列前 20 词
+  await evaluate(`
+    (() => {
+      const sid = localStorage.getItem('word_review_current_student')
+      localStorage.setItem('wr_' + sid + '_book', ${JSON.stringify(unitBook)})
+      localStorage.setItem('wr_' + sid + '_settings', JSON.stringify({ dailySize: 20, shuffle: false }))
+      localStorage.removeItem('wr_' + sid + '_tasks')
+      localStorage.removeItem('wr_' + sid + '_unit_batches')
+      localStorage.removeItem('wr_' + sid + '_progress')
+      return true
+    })()
+  `)
+  await browser.send('Page.reload', {}, S)
+  await sleep(400)
+  await waitFor(`!!document.querySelector('.app-sidebar')`, '分批：重载后页面就绪')
+
+  await go('/daily-words')
+  await waitFor(`document.querySelectorAll('.daily-words-page .unit-tab').length === 9`, '分批：单元标签')
+  const tab5Text = await text('.daily-words-page .unit-tab[data-unit="5"]')
+  ok('单元标签写「本批 20 / 整单元 66」', tab5Text.includes('20') && tab5Text.includes('/66'), tab5Text)
+  eq('Unit 1 也按 20 词分批（75 词 → 4 批）',
+    await text('.daily-words-page .unit-tab[data-unit="1"] .unit-tab-count'), '20/75')
+
+  await click('.daily-words-page .unit-tab[data-unit="5"]')
+  await waitFor(`document.querySelectorAll('.daily-words-page .unit-block').length === 1`, '分批：只看 Unit 5')
+  eq('单元标题写出这是第 1/4 批', await text('.daily-words-page .unit-title'), 'Unit 5 · 第 1/4 批')
+  eq('表头写今天这一批 20 词', await text('.daily-words-page .unit-count'), '20 词')
+  eq('单元表只列今天这一批', await count('.daily-words-page .cell-word'), 20)
+  eq('这一批就是单元前 20 词',
+    await evaluate(`(() => [...document.querySelectorAll('.daily-words-page .cell-word')].map(e => e.textContent.trim()))()`),
+    u5.slice(0, 20).map(w => w.word))
+  eq('按钮说清「背记本批 20 词」', await text('.daily-words-page .unit-head .unit-study'), '背记本批 20 词')
+  eq('右上角按钮同一口径', await text('.daily-words-page .go-study'), '背记本批 20 词')
+  const subBatch = await text('.daily-words-page .page-sub')
+  ok('副标题写清本单元共 66 词、每天 20 词、明天剩 46 词',
+    subBatch.includes('本单元共 66 词') && subBatch.includes('每天 20 词')
+      && subBatch.includes('明天接着背剩余 46 词'), subBatch)
+
+  // 四种模式都只背这一批
+  await click('.daily-words-page .unit-head .unit-study')
+  await waitFor(`!!document.querySelector('.flashcard-mode .word-text')`, '分批：进入背记')
+  await waitFor(`location.hash.includes('unit=5')`, '分批：hash 带 unit=5')
+  eq('范围条选中 Unit 5',
+    await evaluate(`document.querySelector('.scope-bar .scope-tab.active')?.dataset.scope || ''`), '5')
+  eq('范围条 Unit 5 上标出第 1 批',
+    await evaluate(`document.querySelector('.scope-bar .scope-tab[data-scope="5"]')?.dataset.batch || ''`), '1')
+  eq('范围条 Unit 5 的词数改成这一批 20',
+    await text('.scope-bar .scope-tab[data-scope="5"] .scope-count'), '20')
+  const noteBatch = await text('.scope-note')
+  ok('提示行写清今天第 1/4 批 20 词、明天剩 46 词',
+    noteBatch.includes('本单元共 66 词') && noteBatch.includes('每天 20 词')
+      && noteBatch.includes('今天第 1/4 批（20 词）') && noteBatch.includes('明天接着背剩余 46 词'), noteBatch)
+  const badgeBatch = await text('.progress-badge')
+  ok('翻卡进度写 Unit 5 · 第 1/4 批 / 20 词', /^Unit 5 · 第 1\/4 批 \d+\/20$/.test(badgeBatch), badgeBatch)
+  const barBatch = await text('.student-bar')
+  ok('顶部计数也是这一批 20 词', barBatch.includes('Unit 5 · 第 1/4 批 0/20 词'), barBatch)
+  eq('翻卡首词是单元第一个词', await text('.flashcard-mode .word-text'), u5[0].word)
+
+  await clickByText('.mode-selector .el-radio-button', '选择')
+  await waitFor(`!!document.querySelector('.quiz-mode .quiz-word')`, '分批：选择题渲染')
+  const quizProgBatch = await text('.quiz-progress')
+  ok('抽查（选择）也是同一批 20 词', /^Unit 5 · 第 1\/4 批 \d+\/20$/.test(quizProgBatch), quizProgBatch)
+  const quizWordBatch = await text('.quiz-word')
+  ok('选择题的词在这一批里', u5.slice(0, 20).some(w => w.word === quizWordBatch), quizWordBatch)
+
+  await clickByText('.mode-selector .el-radio-button', '拼写')
+  await waitFor(`!!document.querySelector('.spelling-mode .mean-display')`, '分批：拼写渲染')
+  const spellProgBatch = await text('.spelling-progress')
+  ok('拼写也是同一批 20 词', /^Unit 5 · 第 1\/4 批 \d+\/20$/.test(spellProgBatch), spellProgBatch)
+
+  // 第二天：第一批 20 词都学过了 → 自动接着第 2 批（第 21–40 词）
+  await evaluate(`
+    (() => {
+      const sid = localStorage.getItem('word_review_current_student')
+      const now = Date.now()
+      const d = new Date(now - 86400000)
+      const pad = n => String(n).padStart(2, '0')
+      const yesterday = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+      const progress = JSON.parse(localStorage.getItem('wr_' + sid + '_progress') || '{}')
+      for (const id of ${JSON.stringify(u5.slice(0, 20).map(w => w.id))}) {
+        progress[id] = { learnLevel: 1, nextReview: now + 86400000, lastLevelDate: yesterday }
+      }
+      localStorage.setItem('wr_' + sid + '_progress', JSON.stringify(progress))
+      const batches = JSON.parse(localStorage.getItem('wr_' + sid + '_unit_batches') || '{}')
+      const book = ${JSON.stringify(unitBook)}
+      batches[book] = { ...(batches[book] || {}), 5: { date: yesterday, batch: 1, size: 20 } }
+      localStorage.setItem('wr_' + sid + '_unit_batches', JSON.stringify(batches))
+      return true
+    })()
+  `)
+  await browser.send('Page.reload', {}, S)
+  await sleep(400)
+  await waitFor(`(document.querySelector('.progress-badge')?.textContent || '').includes('第 2/4 批')`,
+    '分批：第二天进第 2 批')
+  const badgeDay2 = await text('.progress-badge')
+  ok('第二天自动进第 2/4 批 20 词', /^Unit 5 · 第 2\/4 批 \d+\/20$/.test(badgeDay2), badgeDay2)
+  const cardDay2 = await text('.flashcard-mode .word-text')
+  ok('第 2 批从第 21 个词起，不从头再来', u5.slice(20, 40).some(w => w.word === cardDay2), cardDay2)
+  const noteDay2 = await text('.scope-note')
+  ok('提示行改成今天第 2/4 批、剩余 26 词',
+    noteDay2.includes('今天第 2/4 批') && noteDay2.includes('明天接着背剩余 26 词'), noteDay2)
+
+  // 单词表也跟着走：第二天点 Unit 5 看到的是第 21–40 词
+  await go('/daily-words')
+  await waitFor(`document.querySelectorAll('.daily-words-page .unit-tab').length === 9`, '分批：第二天单词表')
+  await click('.daily-words-page .unit-tab[data-unit="5"]')
+  await waitFor(`document.querySelector('.daily-words-page .unit-title')?.textContent.trim() === 'Unit 5 · 第 2/4 批'`,
+    '分批：第二天单词表进第 2 批')
+  eq('第二天这一批是第 21–40 词',
+    await evaluate(`(() => [...document.querySelectorAll('.daily-words-page .cell-word')].map(e => e.textContent.trim()))()`),
+    u5.slice(20, 40).map(w => w.word))
+}
+
+// ============================================ 20. 无单元词本：整本翻页背记
+section('20. 无单元词本（中考 2000）翻页背记')
 {
   const examBook = await evaluate(`
     (() => {
@@ -2556,10 +2689,10 @@ section('19. 无单元词本（中考 2000）翻页背记')
   await waitFor(`!!document.querySelector('.flashcard-mode .word-text')`, '翻页：进入背记')
   await waitFor(`location.hash.includes('page=2')`, '翻页：hash 带 page=2')
   ok('地址栏带上 page=2', (await evaluate('location.hash')).includes('page=2'), await evaluate('location.hash'))
-  const badge19 = await text('.progress-badge')
-  ok('翻卡进度写「第 2 页 / 40 词」', /^第 2 页 \d+\/40$/.test(badge19), badge19)
-  const bar19 = await text('.student-bar')
-  ok('顶部计数也是第 2 页 40 词', bar19.includes('第 2 页 0/40 词'), bar19)
+  const badge20 = await text('.progress-badge')
+  ok('翻卡进度写「第 2 页 / 40 词」', /^第 2 页 \d+\/40$/.test(badge20), badge20)
+  const bar20 = await text('.student-bar')
+  ok('顶部计数也是第 2 页 40 词', bar20.includes('第 2 页 0/40 词'), bar20)
   eq('翻卡首词是第 2 页第一个词', await text('.flashcard-mode .word-text'), exam.p2[0])
   ok('范围条没有单元标签（改用翻页）', await count('.scope-bar .scope-tab') === 3,
     String(await count('.scope-bar .scope-tab')))
@@ -2605,8 +2738,8 @@ section('19. 无单元词本（中考 2000）翻页背记')
   await waitFor(`!!document.querySelector('.home-page .task-count')`, '翻页：回首页')
 }
 
-// ================================================================ 20. 控制台
-section('20. 运行期控制台')
+// ================================================================ 21. 控制台
+section('21. 运行期控制台')
 {
   ok('无 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '))
   if (consoleWarnings.length) console.log(`  INFO  出现 ${consoleWarnings.length} 条 warning：${consoleWarnings.slice(0, 3).join(' | ')}`)

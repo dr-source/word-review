@@ -47,9 +47,10 @@
           class="scope-tab"
           :class="{ active: wordStore.scope?.type === 'unit' && scopeUnitKey === g.key }"
           :data-scope="g.key"
+          :data-batch="batches[g.key]?.count > 1 ? batches[g.key].batch : null"
           @click="pickScope({ type: 'unit', unit: g.unit })"
         >
-          {{ g.label }}<span class="scope-count">{{ g.rows.length }}</span>
+          {{ g.label }}<template v-if="batches[g.key]?.count > 1"> · 第 {{ batches[g.key].batch }}/{{ batches[g.key].count }} 批</template><span class="scope-count">{{ batches[g.key]?.batchSize ?? g.rows.length }}</span>
         </button>
       </template>
       <template v-else>
@@ -72,6 +73,7 @@
         </button>
       </template>
     </div>
+    <p v-if="wordStore.scopeBatch" class="scope-note">{{ scopeNote }}</p>
 
     <!-- 每日任务设置：四种模式共用同一批词 -->
     <el-card class="task-settings" shadow="never">
@@ -207,6 +209,19 @@ const taskKey = ref(0)
 
 /** 词本里有几个单元：一组（未分单元）就改用整本翻页 */
 const unitGroups = computed(() => (wordStore.wordList.length ? groupByUnit(wordStore.wordList) : []))
+/** 每个单元今天的批次：标签上显示这一批有几词、第几批 */
+const batches = computed(() => {
+  const map = {}
+  for (const g of unitGroups.value) map[g.key] = wordStore.unitBatchInfo(g.unit)
+  return map
+})
+/** 单元分批时的提示：今天背哪一批、明天还剩多少 */
+const scopeNote = computed(() => {
+  const b = wordStore.scopeBatch
+  if (!b) return ''
+  const head = `本单元共 ${b.total} 词 · 每天 ${b.size} 词 · 今天第 ${b.batch}/${b.count} 批（${b.words.length} 词）`
+  return b.after ? `${head}，明天接着背剩余 ${b.after} 词` : `${head}，这是本单元最后一批`
+})
 const scopeUnitKey = computed(() => unitKey(wordStore.scope?.unit))
 /** 0 = 今日任务，>0 = 整本第几页；翻页按钮沿用同一个口径 */
 const currentPage = computed(() => (wordStore.scope?.type === 'page' ? wordStore.scopePage : 0))
@@ -400,6 +415,12 @@ async function confirmBook() {
 }
 .scope-page {
   font-size: 12px;
+  color: var(--color-text-muted);
+}
+.scope-note {
+  margin: -4px 0 12px;
+  font-size: 12px;
+  line-height: 1.6;
   color: var(--color-text-muted);
 }
 .task-row {

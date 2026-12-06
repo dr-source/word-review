@@ -55,7 +55,7 @@
       <template v-if="visibleGroups.length">
         <div v-for="g in visibleGroups" :key="g.key" class="unit-block">
           <div class="unit-head">
-            <span class="unit-title">{{ g.label }}</span>
+            <span class="unit-title">{{ titleOf(g) }}</span>
             <span class="unit-count">{{ g.rows.length }} 词</span>
             <el-button
               v-if="activeUnit !== 'today'"
@@ -63,7 +63,7 @@
               class="unit-study"
               @click="goStudy"
             >
-              背记本单元
+              {{ activeUnitLabel }}
             </el-button>
           </div>
           <el-table
@@ -163,13 +163,27 @@ const bookGroups = computed(() => groupByUnit(bookRows.value))
 
 /** 单元切换：'today' 看今天的任务，其余是整本书某个单元，点了就只看那一张表 */
 const activeUnit = ref('today')
+/** 每个单元今天该背哪一批：单元标签计数、表头文案、按钮文案都按它来 */
+const unitBatches = computed(() => {
+  const map = {}
+  for (const g of bookGroups.value) map[g.key] = wordStore.unitBatchInfo(g.unit)
+  return map
+})
 /** 无单元词本的页码：0 = 今日任务，>0 = 整本第几页（每页 dailySize 词） */
 const activePage = ref(0)
 const unitTabs = computed(() => (
   bookGroups.value.length > 1
     ? [
         { key: 'today', label: '今日任务', count: todayRows.value.length },
-        ...bookGroups.value.map(g => ({ key: g.key, label: g.label, count: g.rows.length }))
+        ...bookGroups.value.map(g => {
+          const b = unitBatches.value[g.key]
+          // 一个单元要分几天背时，标签上写「这一批 / 整单元」，一眼看出还剩多少
+          return {
+            key: g.key,
+            label: g.label,
+            count: b && b.count > 1 ? `${b.batchSize}/${g.rows.length}` : g.rows.length
+          }
+        })
       ]
     : []
 ))
@@ -190,9 +204,25 @@ const visibleGroups = computed(() => {
   if (activePage.value) {
     return [{ key: 'page', label: `第 ${activePage.value} 页`, rows: pageRows.value }]
   }
-  return activeUnit.value === 'today'
-    ? todayGroups.value
-    : pickUnitGroup(bookGroups.value, activeUnit.value)
+  if (activeUnit.value === 'today') return todayGroups.value
+  const groups = pickUnitGroup(bookGroups.value, activeUnit.value)
+  const b = unitBatches.value[activeUnit.value]
+  // 单元要分几天背时，只列今天这一批；一天能背完整个单元仍是整单元
+  if (!b || b.count <= 1) return groups
+  const ids = new Set(wordStore.wordsOfUnit(activeUnit.value).map(w => w.id))
+  return groups.map(g => ({ ...g, rows: g.rows.filter(r => ids.has(r.id)) }))
+})
+
+/** 表头标题：分批时标出第几批，让「今天只背这些」看得出来 */
+function titleOf(g) {
+  const b = unitBatches.value[g.key]
+  return b && b.count > 1 ? `${g.label} · 第 ${b.batch}/${b.count} 批` : g.label
+}
+
+/** 单元视图的按钮文案：分批时说清这一批多少词 */
+const activeUnitLabel = computed(() => {
+  const b = activeUnit.value !== 'today' ? unitBatches.value[activeUnit.value] : null
+  return b && b.count > 1 ? `背记本批 ${b.batchSize} 词` : '背记本单元'
 })
 
 const pagerText = computed(() => {
@@ -204,7 +234,7 @@ const pagerText = computed(() => {
 
 const studyLabel = computed(() => {
   if (activePage.value) return '背记本页'
-  if (activeUnit.value !== 'today') return '背记本单元'
+  if (activeUnit.value !== 'today') return activeUnitLabel.value
   return '去背记'
 })
 
@@ -249,6 +279,12 @@ const viewSub = computed(() => {
   }
   const g = visibleGroups.value[0]
   const hit = g.rows.filter(r => r.today).length
+  const b = unitBatches.value[activeUnit.value]
+  if (b && b.count > 1) {
+    return `${g.label} · 第 ${b.batch}/${b.count} 批 ${g.rows.length} 词（本单元共 ${b.total} 词，每天 ${b.size} 词${
+      b.after > 0 ? `，明天接着背剩余 ${b.after} 词` : '，这是最后一批'
+    }）`
+  }
   return `${g.label} · ${g.rows.length} 词（整本${hit ? `，其中今天任务含 ${hit} 词` : ''}）`
 })
 

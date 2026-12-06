@@ -279,6 +279,19 @@ export function dropTask(bookId) {
   write(scopedKey('tasks'), tasks)
 }
 
+// ---------- 单元分批（当前学生 + 词本） ----------
+// 记下每个单元背到第几批，第二天接着背该单元剩下的词
+
+export function getUnitBatches() {
+  return read(scopedKey('unit_batches'), {})
+}
+
+export function saveUnitBatch(bookId, key, state) {
+  const all = getUnitBatches()
+  write(scopedKey('unit_batches'), { ...all, [bookId]: { ...(all[bookId] || {}), [key]: state } })
+  return state
+}
+
 // ---------- 设置（当前学生） ----------
 
 export function getSettings() {
