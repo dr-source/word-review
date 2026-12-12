@@ -6,7 +6,6 @@ import {
   getProgress, saveProgress, getWrongIds, getWrongCounts, addWrong, removeWrong,
   noteWrongRight, PASS_DAYS,
   trackStudy, getTodayStudiedIds, getSettings, saveSettings, getTasks, saveTask,
-  getUnitBatches, saveUnitBatch,
   intervalMs, todayStr
 } from '../utils/profile'
 import { sentenceFor } from '../utils/sentences'
@@ -178,66 +177,49 @@ export const useWordStore = defineStore('word', () => {
     return wordList.value.filter(w => unitKey(w.unit) === key)
   }
 
-  /** 该批词是否都学过：按词条上的进度判断，跨天也有效 */
-  function batchAllStudied(list, batch, size) {
-    const slice = list.slice((batch - 1) * size, batch * size)
+  /** 该页的词是否都学过：按词条上的进度判断，跨天也有效 */
+  function pageAllStudied(list, page, size) {
+    const slice = list.slice((page - 1) * size, page * size)
     return slice.length > 0 && slice.every(hasStudied)
   }
 
-  /** 第一个没学完的批号：老学生已经背过的批不重来，全学完就停在最后一批 */
-  function firstIncompleteBatch(list, size) {
+  /** 第一个没学完的页号：已经背过的页不重来，全学完就停在最后一页 */
+  function firstIncompletePage(list, size) {
     const count = Math.max(1, Math.ceil(list.length / size))
-    for (let b = 1; b <= count; b++) {
-      if (!batchAllStudied(list, b, size)) return b
+    for (let p = 1; p <= count; p++) {
+      if (!pageAllStudied(list, p, size)) return p
     }
     return count
   }
 
   /**
-   * 单元今天的批次：当天沿用已经定下的批（当天学完也不跳，免得一口气背完整个单元），
-   * 第二天接着上一批没学完的词，这一批学完了才进下一批。
-   * 未分单元的词本、空单元不分批，整组都算当前批。
+   * 单元按每日任务量分页：没指定页号时落在第一个没学完的页，
+   * 指定了就照给的页走——点「下一页」随时能多做一页，不用等第二天。
+   * 未分单元的词本、空单元只有一页。
    */
-  function unitBatchOf(unit) {
+  function unitPageOf(unit, wanted) {
     const key = unitKey(unit)
     const list = unitWordsInOrder(unit)
     const total = list.length
     const size = Math.max(1, dailySize.value)
     if (key === 'none' || !total) {
-      return { key, list, words: list, batch: 1, count: 1, size: total, total, after: 0 }
+      return { key, list, words: list, page: 1, count: 1, size: total, total, after: 0 }
     }
     const count = Math.max(1, Math.ceil(total / size))
-    const date = todayStr()
-    const book = loadedBookId.value
-    const stored = book ? (getUnitBatches()[book] || {})[key] : null
-    // 当天已定下的批就照旧；换了每日词数或跨天，就从第一个没学完的批接着来
-    const pending = stored && stored.date === date && stored.size === size
-      ? Math.round(Number(stored.batch)) || 1
-      : firstIncompleteBatch(list, size)
-    const batch = Math.min(count, Math.max(1, pending))
-    if (book && (!stored || stored.date !== date || stored.batch !== batch || stored.size !== size)) {
-      saveUnitBatch(book, key, { date, batch, size })
-    }
+    const page = wanted === undefined || wanted === null || wanted === ''
+      ? firstIncompletePage(list, size)
+      : Math.min(count, Math.max(1, Math.round(Number(wanted)) || 1))
     return {
-      key, list, words: list.slice((batch - 1) * size, batch * size),
-      batch, count, size, total, after: Math.max(0, total - batch * size)
+      key, list, words: list.slice((page - 1) * size, page * size),
+      page, count, size, total, after: Math.max(0, total - page * size)
     }
   }
 
-  /** 某单元今天这一批词；乱序时用固定种子，保证几种模式顺序一致 */
-  function wordsOfUnit(unit) {
-    const info = unitBatchOf(unit)
+  /** 某单元某页的词；乱序时用固定种子，保证几种模式顺序一致 */
+  function wordsOfUnit(unit, page) {
+    const info = unitPageOf(unit, page)
     if (!shuffleMode.value) return info.words
-    return seededShuffle(info.words, `${loadedBookId.value}_unit_${info.key}_${info.batch}_${todayStr()}`)
-  }
-
-  /** 页面用：某单元今天的批次信息（不含词），单元标签的计数与文案都按它来 */
-  function unitBatchInfo(unit) {
-    const { batch, count, size, total, after } = unitBatchOf(unit)
-    return {
-      batch, count, size, total, after,
-      batchSize: Math.min(size, Math.max(0, total - (batch - 1) * size))
-    }
+    return seededShuffle(info.words, `${loadedBookId.value}_unit_${info.key}_p${info.page}_${todayStr()}`)
   }
 
   /** 整本按词库顺序切页，每页 dailySize 词 */
@@ -248,10 +230,24 @@ export const useWordStore = defineStore('word', () => {
     return seededShuffle(list, `${loadedBookId.value}_page_${n}_${todayStr()}`)
   }
 
+  /** 当前单元范围的页信息：没指定页号时跟着进度落在第一个没学完的页 */
+  const scopeUnitPageInfo = computed(() => {
+    const s = scope.value || {}
+    if (s.type !== 'unit') return null
+    studiedIds.value
+    return unitPageOf(s.unit, s.page)
+  })
+  const scopeUnitPage = computed(() => scopeUnitPageInfo.value?.page || 1)
+  const scopeUnitPageCount = computed(() => scopeUnitPageInfo.value?.count || 1)
+  const scopeUnitStudied = computed(() => {
+    const info = scopeUnitPageInfo.value
+    return !!info && info.list.length > 0 && info.list.every(hasStudied)
+  })
+
   /** 当前范围要背的词：单元 / 分页 / 今日任务 */
   const scopeWords = computed(() => {
     const s = scope.value || {}
-    if (s.type === 'unit') return wordsOfUnit(s.unit)
+    if (s.type === 'unit') return wordsOfUnit(s.unit, s.page)
     if (s.type === 'page') return wordsOfPage(scopePage.value)
     return taskWords.value
   })
@@ -262,28 +258,17 @@ export const useWordStore = defineStore('word', () => {
   })
   const scopeLabel = computed(() => {
     const s = scope.value || {}
-    if (s.type === 'unit') {
-      const b = scopeBatch.value
-      return b ? `${unitLabel(s.unit)} · 第 ${b.batch}/${b.count} 批` : unitLabel(s.unit)
-    }
+    if (s.type === 'unit') return unitLabel(s.unit)
     if (s.type === 'page') return `第 ${scopePage.value} 页`
     return '今日任务'
-  })
-
-  /** 单元范围的批次信息（只有需要分批时才用，单批仍是整单元）；进度变了要重算 */
-  const scopeBatch = computed(() => {
-    const s = scope.value || {}
-    if (s.type !== 'unit') return null
-    studiedIds.value
-    const info = unitBatchOf(s.unit)
-    return info.count > 1 ? info : null
   })
 
   function setScope(next) {
     if (!next || next.type === 'task') {
       scope.value = { type: 'task' }
     } else if (next.type === 'unit') {
-      scope.value = { type: 'unit', unit: String(next.unit ?? '').trim() }
+      const unit = String(next.unit ?? '').trim()
+      scope.value = { type: 'unit', unit, page: unitPageOf(unit, next.page).page }
     } else if (next.type === 'page') {
       scope.value = {
         type: 'page',
@@ -613,6 +598,16 @@ export const useWordStore = defineStore('word', () => {
     const value = Math.min(200, Math.max(5, Math.round(Number(size) || 40)))
     dailySize.value = value
     saveSettings({ dailySize: value })
+    // 每日词数变了页数跟着变，把当前范围夹回有效页
+    const s = scope.value || {}
+    if (s.type === 'page') {
+      scope.value = {
+        type: 'page',
+        page: Math.min(scopePageCount.value, Math.max(1, Math.round(Number(s.page) || 1)))
+      }
+    } else if (s.type === 'unit') {
+      scope.value = { type: 'unit', unit: s.unit, page: unitPageOf(s.unit, s.page).page }
+    }
     return value
   }
 
@@ -651,7 +646,7 @@ export const useWordStore = defineStore('word', () => {
     wordList, rawWords, studyQueue, currentStudyWord, showAnswer, loading, studyFilter,
     dailySize, shuffleMode, task, taskWords, taskSize, taskDoneCount, studiedIds,
     scope, scopeWords, scopeSize, scopeDoneCount, scopeLabel, scopePage, scopePageCount,
-    scopeBatch, wordsOfUnit, unitBatchInfo,
+    scopeUnitPage, scopeUnitPageCount, scopeUnitStudied, wordsOfUnit,
     setScope, resetScope,
     reviewCount, wrongWordList,
     loadWords, addWord, batchAddWords, deleteWord,

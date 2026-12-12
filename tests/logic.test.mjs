@@ -9,7 +9,7 @@ import { useStudentStore } from '../src/stores/studentStore.js'
 import { pickDistractors, coreMean, parsePos } from '../src/utils/distractors.js'
 import { splitSyllables, syllableLine, stressedSyllable } from '../src/utils/syllable.js'
 import { STREAK_TIERS, streakTier, streakLabel } from '../src/utils/streak.js'
-import { EXAM_SIZE, examGrade, pickExamWords } from '../src/utils/exam.js'
+import { EXAM_SIZE, examGrade, pickExamWords, unitExamPool } from '../src/utils/exam.js'
 import { maskSentence } from '../src/utils/cloze.js'
 import { LocalStore, EXAM_BOOK_NAME, GRADE8_BOOK_NAME } from '../src/utils/localStore.js'
 import { sentenceFor } from '../src/utils/sentences.js'
@@ -888,24 +888,25 @@ reset()
   eq(wordStore.scopeSize, wordStore.taskSize, '默认范围词数 = 任务词数')
   eq(wordStore.taskSize, 40, '每日 40 词时今日任务仍是 40 词')
 
-  // 切到 Unit 5：按每日 40 词切成 2 批，今天只背第 1 批（第二天接着剩下的 26 词）
+  // 切到 Unit 5：整单元按每日任务量分页，标签只写单元名，不再标「第 1/2 批」
+  const unit5Ids = wordStore.wordList.filter(w => unitKey(w.unit) === '5').map(w => w.id)
   wordStore.setScope({ type: 'unit', unit: '5' })
   eq(wordStore.scope.type, 'unit', '范围切到单元')
-  eq(wordStore.scopeLabel, 'Unit 5 · 第 1/2 批', '范围标签带批次（Unit 5 共 66 词、每天 40 词）')
-  eq(wordStore.scopeSize, 40, 'Unit 5 第 1 批 40 词（不是整本 66 词）')
+  eq(wordStore.scopeLabel, 'Unit 5', '单元标签就是 Unit 5，不带批次')
+  eq(unit5Ids.length, 66, '八上 Unit 5 共 66 词')
+  eq(wordStore.scopeUnitPageCount, 2, '每天 40 词 → Unit 5 分 2 页')
+  eq(wordStore.scopeSize, 40, 'Unit 5 第 1 页 = 每日任务量 40 词')
   ok(wordStore.scopeWords.every(w => unitKey(w.unit) === '5'), '范围内每个词都属于 Unit 5',
     wordStore.scopeWords.filter(w => unitKey(w.unit) !== '5').slice(0, 3).map(w => w.word).join(','))
+  eq(wordStore.scopeWords.map(w => w.id), unit5Ids.slice(0, 40), '第 1 页就是该单元词库顺序的前 40 词')
   eq(new Set(wordStore.scopeWords.map(w => w.id)).size, 40, '单元范围内没有重复词')
-  const unit5Words = wordStore.wordsOfUnit('5').map(w => w.id)
-  eq(unit5Words, wordStore.wordList.filter(w => unitKey(w.unit) === '5').slice(0, 40).map(w => w.id),
-    '第 1 批就是该单元词库顺序的前 40 词')
   ok(wordStore.scopeWords.map(w => w.id).join() !== wordStore.taskWords.map(w => w.id).join(),
     '单元范围不等于今日任务（抽查不会总从第一章开始）')
 
   // 完成数跟着范围算
   const taskIdSet = new Set(wordStore.task?.ids || [])
   const outside = wordStore.scopeWords.find(w => !taskIdSet.has(w.id))
-  ok(!!outside, 'Unit 5 这一批里有今天任务之外的词')
+  ok(!!outside, 'Unit 5 这一页里有今天任务之外的词')
   wordStore.markRight(outside.id)
   eq(wordStore.scopeDoneCount, 1, '单元范围内的完成数 +1')
   eq(wordStore.taskDoneCount, 0, '这个词不在今日任务里，任务完成数不变')
@@ -951,9 +952,12 @@ reset()
   wordStore.setShuffle(true)
   wordStore.setScope({ type: 'unit', unit: '5' })
   const shuffled = wordStore.scopeWords.map(w => w.id)
-  eq(shuffled.length, 40, '乱序下第 1 批还是 40 词')
+  eq(shuffled.length, 40, '乱序下 Unit 5 第 1 页还是 40 词')
   eq(new Set(shuffled).size, 40, '乱序下不重不漏')
   eq(wordStore.scopeWords.map(w => w.id), shuffled, '乱序下同一范围顺序固定（四种模式对得上）')
+  wordStore.setScope({ type: 'unit', unit: '5', page: 2 })
+  eq(wordStore.scopeWords.map(w => w.id), wordStore.wordsOfUnit('5', 2).map(w => w.id),
+    '乱序下翻到第 2 页，词序同样固定')
   wordStore.resetScope()
   eq(wordStore.scopeWords.map(w => w.id).length, 40, '乱序下今日任务仍是当天那 40 词')
   wordStore.setShuffle(false)
@@ -973,17 +977,19 @@ reset()
   eq(wordStore.scopeSize, wordStore.wordList.length, '「未分单元」= 整本词数（能整本背）')
   wordStore.setScope({ type: 'page', page: 3 })
   eq(wordStore.scopeWords.length, wordStore.dailySize, '无单元词本第 3 页也是一整页')
-  eq(wordStore.unitBatchInfo('').count, 1, '无单元词本不分批（整本一个范围）')
+  wordStore.setScope({ type: 'unit', unit: '' })
+  eq(wordStore.wordsOfUnit('').length, wordStore.wordList.length, '无单元词本就是整本一个单元页')
+  eq(wordStore.scopeUnitPageCount, 1, '无单元词本只有一页（翻页靠整本分页）')
+  eq(wordStore.scopeSize, wordStore.wordList.length, '「未分单元」整本都能背')
 }
 
-// ------------------------------------------ 25. 单元分批：次日接剩余词
-section('25. 单元分批：设多少词就背多少，第二天接剩余')
+// --------------------------------------- 25. 单元翻页：当天能多做，跨天接着来
+section('25. 单元翻页：当天可以多看一页，第二天接着没背完的')
 reset()
 {
   const { bookStore, wordStore } = await boot(GRADE8_BOOK_NAME)
   const bookId = bookStore.currentBookId
-  const unit5 = () => wordStore.wordList.filter(w => unitKey(w.unit) === '5').map(w => w.id)
-  const all = unit5()
+  const all = wordStore.wordList.filter(w => unitKey(w.unit) === '5').map(w => w.id)
 
   wordStore.setShuffle(false)
   wordStore.setDailySize(40)
@@ -991,24 +997,37 @@ reset()
   wordStore.setScope({ type: 'unit', unit: '5' })
 
   eq(all.length, 66, '八上 Unit 5 共 66 词')
-  eq(wordStore.unitBatchInfo('5').count, 2, '每天 40 词 → 66 词分 2 批')
-  eq(wordStore.unitBatchInfo('5').batch, 1, '新学生从第 1 批开始')
-  eq(wordStore.scopeSize, 40, '第 1 批 40 词')
-  eq(wordStore.scopeBatch.after, 26, '第 1 批背完还剩 26 词')
+  eq(wordStore.scopeUnitPageCount, 2, '每天 40 词 → Unit 5 分 2 页')
+  eq(wordStore.scopeUnitPage, 1, '没背过的单元从第 1 页开始')
+  eq(wordStore.scopeSize, 40, '第 1 页 = 每日任务量 40 词')
+  eq(wordStore.scopeLabel, 'Unit 5', '标签只写单元名，不写第几批')
+  eq(wordStore.wordsOfUnit('5', 2).map(w => w.id), all.slice(40), '第 2 页是剩下的 26 词')
 
-  // 当天学完整批也不跳批：一口气背完整个单元就失去「每天 N 词」的意义
+  // 想多做：点「下一页」立刻进第 2 页，不用等第二天
+  wordStore.setScope({ type: 'unit', unit: '5', page: 2 })
+  eq(wordStore.scopeUnitPage, 2, '点下一页当天就进第 2 页')
+  eq(wordStore.scopeSize, 26, '第 2 页 26 词')
+  eq(wordStore.scopeWords.map(w => w.id), all.slice(40), '第 2 页词序接着第 1 页，不重不漏')
+  eq(wordStore.scopeLabel, 'Unit 5', '翻页后标签仍是 Unit 5')
+  wordStore.setScope({ type: 'unit', unit: '5', page: 99 })
+  eq(wordStore.scopeUnitPage, 2, '页号超过末页就停在末页')
+
+  // 第 1 页没背完就重新进来：还落在第 1 页
+  wordStore.setScope({ type: 'unit', unit: '5' })
+  eq(wordStore.scopeUnitPage, 1, '第 1 页没背完，重进仍停在第 1 页')
+  ok(!wordStore.scopeUnitStudied, '没背完的单元不算已背完')
+
+  // 第 1 页背完：重进直接接第 2 页，背过的不重来
   all.slice(0, 40).forEach(id => wordStore.markRight(id))
-  eq(wordStore.scopeWords.map(w => w.id), all.slice(0, 40), '当天学完第 1 批仍停在第 1 批')
-  eq(wordStore.scopeLabel, 'Unit 5 · 第 1/2 批', '当天不自动进第 2 批')
+  wordStore.setScope({ type: 'unit', unit: '5' })
+  eq(wordStore.scopeUnitPage, 2, '第 1 页背完，重进落到第 2 页')
+  eq(wordStore.scopeSize, 26, '落到第 2 页就是 26 词')
 
-  // 第二天：第 1 批学完了 → 接着第 2 批（剩下 26 词）
-  profile.saveUnitBatch(bookId, '5', { date: yesterday(), batch: 1, size: 40 })
-  wordStore.syncFromStorage()
-  eq(wordStore.unitBatchInfo('5').batch, 2, '跨天后第 1 批学完了，进第 2 批')
-  eq(wordStore.scopeSize, 26, '第 2 批 = 剩下的 26 词')
-  eq(wordStore.scopeWords.map(w => w.id), all.slice(40), '第 2 批是第 1 批之后的词，不重不漏')
-  eq(wordStore.scopeLabel, 'Unit 5 · 第 2/2 批', '标签写出这是最后一批')
-  eq(wordStore.scopeBatch.after, 0, '最后一批背完本单元就没有剩余了')
+  // 整单元背完：停在最后一页，不要回绕到第 1 页
+  all.slice(40).forEach(id => wordStore.markRight(id))
+  wordStore.setScope({ type: 'unit', unit: '5' })
+  eq(wordStore.scopeUnitPage, 2, '整单元背完停在最后一页')
+  ok(wordStore.scopeUnitStudied, '整单元背完后 scopeUnitStudied 为真')
 }
 
 reset()
@@ -1021,36 +1040,61 @@ reset()
   wordStore.setDailySize(20)
   wordStore.ensureDailyTask(bookId)
   wordStore.setScope({ type: 'unit', unit: '5' })
-  eq(wordStore.unitBatchInfo('5').count, 4, '每天 20 词 → 66 词分 4 批')
-  eq(wordStore.scopeSize, 20, '第 1 批 20 词')
-  eq(wordStore.scopeLabel, 'Unit 5 · 第 1/4 批', '标签写出第 1/4 批')
+  eq(wordStore.scopeUnitPageCount, 4, '每天 20 词 → 66 词分 4 页')
+  eq(wordStore.scopeUnitPage, 1, '从第 1 页开始')
+  eq(wordStore.scopeSize, 20, '第 1 页 20 词')
+  eq(wordStore.wordsOfUnit('5', 4).length, 6, '末页是剩下的 6 词')
 
-  // 只背了这一批的前 12 个：第二天还留在这一批（剩余内容）
+  // 只背了这一页的前 12 个：重进还留在第 1 页
   all.slice(0, 12).forEach(id => wordStore.markRight(id))
-  profile.saveUnitBatch(bookId, '5', { date: yesterday(), batch: 1, size: 20 })
-  wordStore.syncFromStorage()
-  eq(wordStore.unitBatchInfo('5').batch, 1, '这一批没学完，第二天还在第 1 批')
-  eq(wordStore.scopeSize, 20, '留在第 1 批仍是这一批 20 词')
-  eq(wordStore.unitBatchInfo('5').after, 46, '后面还剩 46 词')
+  wordStore.setScope({ type: 'unit', unit: '5' })
+  eq(wordStore.scopeUnitPage, 1, '这页没背完，重进还在第 1 页')
+  eq(wordStore.scopeSize, 20, '还在第 1 页就是 20 词')
 
-  // 每日词数改了：批的切法变了，回到第一个没学完的批，不重背也不漏背
+  // 每日任务量改了：页数跟着变，当前页夹回有效范围
   wordStore.setDailySize(40)
-  const info40 = wordStore.unitBatchInfo('5')
-  eq(info40.count, 2, '改成每天 40 词 → 2 批')
-  eq(info40.batch, 1, '前 40 词里还有没学完的，仍从第 1 批开始')
-  eq(info40.batchSize, 40, '第 1 批是整 40 词')
+  eq(wordStore.scopeUnitPageCount, 2, '改成每天 40 词 → 2 页')
+  eq(wordStore.scopeUnitPage, 1, '当前页夹在有效范围内')
+  eq(wordStore.scopeSize, 40, '第 1 页跟着变成 40 词')
 
-  // 整个单元学完：停在最后一批，不越界回绕
+  // 整个单元背完：停在末页，不越界
   wordStore.setDailySize(20)
   all.forEach(id => wordStore.markRight(id))
-  profile.saveUnitBatch(bookId, '5', { date: yesterday(), batch: 1, size: 20 })
-  wordStore.syncFromStorage()
-  const done = wordStore.unitBatchInfo('5')
-  eq(done.batch, 4, '整单元学完就停在最后一批')
-  eq(done.count, 4, '一批批走完仍是 4 批')
-  eq(wordStore.scopeSize, 6, '最后一批是剩下的 6 词')
-  eq(done.after, 0, '没有剩余词了')
-  eq(wordStore.scopeLabel, 'Unit 5 · 第 4/4 批', '标签停在最后一批')
+  wordStore.setScope({ type: 'unit', unit: '5' })
+  eq(wordStore.scopeUnitPage, 4, '整单元背完就停在最后一页')
+  eq(wordStore.scopeUnitPageCount, 4, '页数仍是 4 页')
+  eq(wordStore.scopeSize, 6, '最后一页是剩下的 6 词')
+  eq(wordStore.scopeLabel, 'Unit 5', '末页标签还是 Unit 5')
+}
+
+section('26. 单元测试卷：整单元出题 + 成绩留档')
+reset()
+{
+  const { bookStore } = await boot(GRADE8_BOOK_NAME)
+  const bookId = bookStore.currentBookId
+  const wordStore = useWordStore()
+  const pool = unitExamPool(wordStore.wordList, '5')
+  eq(pool.length, 66, 'Unit 5 单元卷整单元 66 词全出')
+  ok(pool.every(w => unitKey(w.unit) === '5'), '单元卷只考本单元的词')
+  eq(unitExamPool(wordStore.wordList, ' 5 ').length, 66, '单元号带空格也能匹配')
+  eq(unitExamPool(wordStore.wordList, '').length, 0, '八上词本没有未分单元的词')
+  eq(unitExamPool([], '5').length, 0, '空词本出不了单元卷')
+  eq(unitExamPool([...pool, { id: 'x', word: 'bad', mean: '' }, { id: 'y', word: '', mean: '无' }], '5').length, 66,
+    '缺单词或缺释义的词不进卷子')
+  eq(examGrade((66 / 66) * 100, 66).label, 'Excellent', '66/66 满分 → Excellent')
+  ok(examGrade(100, 66).tip.includes('66'), '满分提示写出单元词数')
+  eq(examGrade((63 / 66) * 100, 66).label, 'Good', '63/66 → Good')
+  eq(examGrade((60 / 66) * 100, 66).label, 'Normal', '60/66 → Normal')
+  eq(examGrade((59 / 66) * 100, 66).label, 'Come on', '59/66 → Come on')
+  eq(profile.getUnitExams(), {}, '一开始没有单元成绩')
+  const first = profile.saveUnitExam(bookId, '5', { score: 52, total: 66 })
+  eq([first.score, first.total, first.best], [52, 66, 52], '记下这次分数与满分')
+  profile.saveUnitExam(bookId, '5', { score: 40, total: 66 })
+  eq(profile.getUnitExams()[bookId]['5'].score, 40, '再考一次覆盖最近成绩')
+  eq(profile.getUnitExams()[bookId]['5'].best, 52, '最好成绩不被低分覆盖')
+  eq(profile.saveUnitExam(bookId, '5', { score: 66, total: 66 }).best, 66, '考满分刷新最好成绩')
+  profile.saveUnitExam(bookId, '6', { score: 30, total: 59 })
+  eq(Object.keys(profile.getUnitExams()[bookId]).sort(), ['5', '6'], '不同单元分开记')
 }
 
 console.log(`\n===== 逻辑自测结果：${pass} 通过，${fails.length} 失败 =====`)

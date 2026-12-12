@@ -55,17 +55,19 @@
       <template v-if="visibleGroups.length">
         <div v-for="g in visibleGroups" :key="g.key" class="unit-block">
           <div class="unit-head">
-            <span class="unit-title">{{ titleOf(g) }}</span>
+            <span class="unit-title">{{ g.label }}</span>
             <span class="unit-count">{{ g.rows.length }} 词</span>
-            <el-button
-              v-if="activeUnit !== 'today'"
-              size="small"
-              class="unit-study"
-              @click="goStudy"
-            >
-              {{ activeUnitLabel }}
-            </el-button>
+            <span v-if="examScoreOf(g.key)" class="unit-score">
+              上次 {{ examScoreOf(g.key).score }}/{{ examScoreOf(g.key).total }}
+            </span>
+            <div class="unit-actions" v-if="activeUnit !== 'today'">
+              <el-button size="small" class="unit-exam" @click="goUnitExam(g.unit)">📄 单元测试</el-button>
+              <el-button size="small" class="unit-study" @click="goStudy">{{ activeUnitLabel }}</el-button>
+            </div>
           </div>
+          <p v-if="activeUnit !== 'today' && unitDone[g.key] && g.rows.length" class="unit-done-tip">
+            本单元已背完，去做张单元测试卷看看掌握情况。
+          </p>
           <el-table
             :key="tableKey(g)"
             :data="g.rows"
@@ -120,8 +122,8 @@ import { useWordStore } from '../stores/wordStore'
 import { useSpeech } from '../composables/useSpeech'
 import { syllableLine, splitSyllables } from '../utils/syllable'
 import { sentenceFor } from '../utils/sentences'
-import { todayStr } from '../utils/profile'
-import { groupByUnit, pickUnitGroup } from '../utils/units'
+import { getUnitExams, todayStr } from '../utils/profile'
+import { groupByUnit, pickUnitGroup, unitKey } from '../utils/units'
 
 const router = useRouter()
 const route = useRoute()
@@ -163,10 +165,23 @@ const bookGroups = computed(() => groupByUnit(bookRows.value))
 
 /** 单元切换：'today' 看今天的任务，其余是整本书某个单元，点了就只看那一张表 */
 const activeUnit = ref('today')
-/** 每个单元今天该背哪一批：单元标签计数、表头文案、按钮文案都按它来 */
-const unitBatches = computed(() => {
+/** 各单元上次的测试成绩：{ [单元 key]: { score, total, best } } */
+const unitExams = ref({})
+function refreshUnitExams() {
+  const bookId = bookStore.currentBookId
+  unitExams.value = bookId ? (getUnitExams()[bookId] || {}) : {}
+}
+function examScoreOf(key) {
+  return unitExams.value[key] || null
+}
+/** 整本词里该单元是否全背过：背完就提示去做单元测试卷 */
+const unitDone = computed(() => {
   const map = {}
-  for (const g of bookGroups.value) map[g.key] = wordStore.unitBatchInfo(g.unit)
+  for (const w of wordStore.wordList) {
+    const key = unitKey(w.unit)
+    const studied = (w.learnLevel || 0) > 0 || (w.nextReview || 0) > 0
+    map[key] = (map[key] === undefined || map[key]) && studied
+  }
   return map
 })
 /** 无单元词本的页码：0 = 今日任务，>0 = 整本第几页（每页 dailySize 词） */
@@ -175,15 +190,7 @@ const unitTabs = computed(() => (
   bookGroups.value.length > 1
     ? [
         { key: 'today', label: '今日任务', count: todayRows.value.length },
-        ...bookGroups.value.map(g => {
-          const b = unitBatches.value[g.key]
-          // 一个单元要分几天背时，标签上写「这一批 / 整单元」，一眼看出还剩多少
-          return {
-            key: g.key,
-            label: g.label,
-            count: b && b.count > 1 ? `${b.batchSize}/${g.rows.length}` : g.rows.length
-          }
-        })
+        ...bookGroups.value.map(g => ({ key: g.key, label: g.label, count: g.rows.length }))
       ]
     : []
 ))
@@ -205,25 +212,12 @@ const visibleGroups = computed(() => {
     return [{ key: 'page', label: `第 ${activePage.value} 页`, rows: pageRows.value }]
   }
   if (activeUnit.value === 'today') return todayGroups.value
-  const groups = pickUnitGroup(bookGroups.value, activeUnit.value)
-  const b = unitBatches.value[activeUnit.value]
-  // 单元要分几天背时，只列今天这一批；一天能背完整个单元仍是整单元
-  if (!b || b.count <= 1) return groups
-  const ids = new Set(wordStore.wordsOfUnit(activeUnit.value).map(w => w.id))
-  return groups.map(g => ({ ...g, rows: g.rows.filter(r => ids.has(r.id)) }))
+  // 选中某个单元就列整单元的全部词，背记时分页由背记页自己管
+  return pickUnitGroup(bookGroups.value, activeUnit.value)
 })
 
-/** 表头标题：分批时标出第几批，让「今天只背这些」看得出来 */
-function titleOf(g) {
-  const b = unitBatches.value[g.key]
-  return b && b.count > 1 ? `${g.label} · 第 ${b.batch}/${b.count} 批` : g.label
-}
-
-/** 单元视图的按钮文案：分批时说清这一批多少词 */
-const activeUnitLabel = computed(() => {
-  const b = activeUnit.value !== 'today' ? unitBatches.value[activeUnit.value] : null
-  return b && b.count > 1 ? `背记本批 ${b.batchSize} 词` : '背记本单元'
-})
+/** 单元视图的按钮文案：整单元一起背 */
+const activeUnitLabel = computed(() => '背记本单元')
 
 const pagerText = computed(() => {
   if (!activePage.value) {
@@ -279,14 +273,13 @@ const viewSub = computed(() => {
   }
   const g = visibleGroups.value[0]
   const hit = g.rows.filter(r => r.today).length
-  const b = unitBatches.value[activeUnit.value]
-  if (b && b.count > 1) {
-    return `${g.label} · 第 ${b.batch}/${b.count} 批 ${g.rows.length} 词（本单元共 ${b.total} 词，每天 ${b.size} 词${
-      b.after > 0 ? `，明天接着背剩余 ${b.after} 词` : '，这是最后一批'
-    }）`
-  }
   return `${g.label} · ${g.rows.length} 词（整本${hit ? `，其中今天任务含 ${hit} 词` : ''}）`
 })
+
+/** 单元测试卷：带上单元号，测试卷页面按整个单元出题 */
+function goUnitExam(unit) {
+  router.push({ path: '/exam', query: { unit: unit || 'none' } })
+}
 
 // 换词本后整本书的单元变了，原来选中的单元可能不存在了，退回「今日任务」
 watch(bookGroups, list => {
@@ -297,6 +290,7 @@ watch(bookGroups, list => {
 watch(() => bookStore.currentBookId, () => {
   activeUnit.value = 'today'
   activePage.value = 0
+  refreshUnitExams()
 })
 // 每日任务量改了或换词本，页码可能超出范围，夹回来
 watch([pageCount, () => wordStore.wordList.length], () => {
@@ -312,12 +306,14 @@ onMounted(async () => {
     await wordStore.loadWords(bookStore.currentBookId)
     wordStore.ensureDailyTask(bookStore.currentBookId)
   }
-  // 从背记页带过来的范围（/daily-words?unit=5、?page=2）直接定位到对应的表
+  refreshUnitExams()
+  // 从背记页带过来的范围（/daily-words?unit=5&page=2、?page=2）直接定位到对应的表。
+  // unit 优先：单元视图下的 page 是背记页的第几页，不是整本翻页的页号。
   const q = route.query
-  if (q.page !== undefined && q.page !== null) {
-    activePage.value = Math.min(pageCount.value, Math.max(1, Math.round(Number(q.page) || 1)))
-  } else if (q.unit !== undefined && q.unit !== null) {
+  if (q.unit !== undefined && q.unit !== null) {
     activeUnit.value = String(q.unit)
+  } else if (q.page !== undefined && q.page !== null) {
+    activePage.value = Math.min(pageCount.value, Math.max(1, Math.round(Number(q.page) || 1)))
   }
 })
 </script>
@@ -396,7 +392,22 @@ onMounted(async () => {
 .pager-btn:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary); }
 .pager-btn:disabled { opacity: .45; cursor: default; }
 .pager-text { font-size: 12px; color: var(--color-text-muted); }
-.unit-study { margin-left: auto; }
+.unit-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.unit-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.unit-score { font-size: 12px; color: var(--color-primary); font-weight: 600; }
+.unit-done-tip {
+  margin: 0 10px 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: rgba(74, 108, 247, .08);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
 .table-wrap {
   background: white;
   border: 1px solid var(--color-border);

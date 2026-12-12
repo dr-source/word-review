@@ -2452,8 +2452,8 @@ section('18. 按单元背记 / 抽查：选了 Unit 5 就从 Unit 5 开始')
     await evaluate(`document.querySelector('.daily-words-page .unit-tab.active')?.dataset.unit || ''`), '5')
 }
 
-// ================================= 19. 单元按每日词数分批：明天接着背剩余
-section('19. 单元按每日词数分批：设 20 词就只背 20 词，第二天接剩余')
+// ===================== 19. 单元整本列出：不再分批，背记页按每日任务量翻页
+section('19. 单元整本列出：不再分 1/3、2/3 批，背记页按每日词数翻页')
 {
   const unitBook = await evaluate(`
     (() => {
@@ -2462,7 +2462,7 @@ section('19. 单元按每日词数分批：设 20 词就只背 20 词，第二�
       return hit ? hit.id : ''
     })()
   `)
-  ok('八上词本还在（分批的前提）', !!unitBook)
+  ok('八上词本还在（整单元列出的前提）', !!unitBook)
   const u5 = await evaluate(`
     JSON.parse(localStorage.getItem('word_review_local_words') || '[]')
       .filter(w => w.book_id === ${JSON.stringify(unitBook)})
@@ -2470,79 +2470,113 @@ section('19. 单元按每日词数分批：设 20 词就只背 20 词，第二�
       .filter(w => String(w.unit) === '5')
       .map(w => ({ id: w.id, word: w.word }))
   `)
+  const u5w = u5.map(w => w.word)
   eq('Unit 5 共 66 词', u5.length, 66)
 
-  // 每日 20 词：Unit 5 该分 4 批，今天只列前 20 词
+  // 每日 20 词：单词表整单元一次列全，翻页只发生在背记页
   await evaluate(`
     (() => {
       const sid = localStorage.getItem('word_review_current_student')
       localStorage.setItem('wr_' + sid + '_book', ${JSON.stringify(unitBook)})
       localStorage.setItem('wr_' + sid + '_settings', JSON.stringify({ dailySize: 20, shuffle: false }))
       localStorage.removeItem('wr_' + sid + '_tasks')
-      localStorage.removeItem('wr_' + sid + '_unit_batches')
       localStorage.removeItem('wr_' + sid + '_progress')
+      localStorage.removeItem('wr_' + sid + '_wrong')
+      localStorage.removeItem('wr_' + sid + '_unit_exams')
       return true
     })()
   `)
-  await browser.send('Page.reload', {}, S)
-  await sleep(400)
-  await waitFor(`!!document.querySelector('.app-sidebar')`, '分批：重载后页面就绪')
-
-  await go('/daily-words')
-  await waitFor(`document.querySelectorAll('.daily-words-page .unit-tab').length === 9`, '分批：单元标签')
-  const tab5Text = await text('.daily-words-page .unit-tab[data-unit="5"]')
-  ok('单元标签写「本批 20 / 整单元 66」', tab5Text.includes('20') && tab5Text.includes('/66'), tab5Text)
-  eq('Unit 1 也按 20 词分批（75 词 → 4 批）',
-    await text('.daily-words-page .unit-tab[data-unit="1"] .unit-tab-count'), '20/75')
+  // 同路由只改 hash 不会重新挂载，这里必须整页重载，才算真的「打开就是整单元」
+  await navigate(`${BASE}/manifest.json`)
+  await navigate(`${BASE}/#/daily-words`)
+  await waitFor(`document.querySelectorAll('.daily-words-page .unit-tab').length === 9`, '整单元：单元标签')
+  eq('Unit 1 标签只写词数 75',
+    await text('.daily-words-page .unit-tab[data-unit="1"] .unit-tab-count'), '75')
+  eq('Unit 5 标签只写词数 66',
+    await text('.daily-words-page .unit-tab[data-unit="5"] .unit-tab-count'), '66')
+  const tabs19 = await text('.daily-words-page .unit-tabs')
+  ok('单元标签里不再有「批」字（不分 1/3、2/3）', !tabs19.includes('批'), tabs19)
 
   await click('.daily-words-page .unit-tab[data-unit="5"]')
-  await waitFor(`document.querySelectorAll('.daily-words-page .unit-block').length === 1`, '分批：只看 Unit 5')
-  eq('单元标题写出这是第 1/4 批', await text('.daily-words-page .unit-title'), 'Unit 5 · 第 1/4 批')
-  eq('表头写今天这一批 20 词', await text('.daily-words-page .unit-count'), '20 词')
-  eq('单元表只列今天这一批', await count('.daily-words-page .cell-word'), 20)
-  eq('这一批就是单元前 20 词',
+  await waitFor(`document.querySelector('.daily-words-page .unit-title')?.textContent.trim() === 'Unit 5'`,
+    '整单元：只看 Unit 5')
+  eq('单元标题只写 Unit 5，不带批次', await text('.daily-words-page .unit-title'), 'Unit 5')
+  eq('表头写整单元 66 词', await text('.daily-words-page .unit-count'), '66 词')
+  eq('单元表一次列全 66 词', await count('.daily-words-page .cell-word'), 66)
+  eq('列的就是整单元全部词',
     await evaluate(`(() => [...document.querySelectorAll('.daily-words-page .cell-word')].map(e => e.textContent.trim()))()`),
-    u5.slice(0, 20).map(w => w.word))
-  eq('按钮说清「背记本批 20 词」', await text('.daily-words-page .unit-head .unit-study'), '背记本批 20 词')
-  eq('右上角按钮同一口径', await text('.daily-words-page .go-study'), '背记本批 20 词')
-  const subBatch = await text('.daily-words-page .page-sub')
-  ok('副标题写清本单元共 66 词、每天 20 词、明天剩 46 词',
-    subBatch.includes('本单元共 66 词') && subBatch.includes('每天 20 词')
-      && subBatch.includes('明天接着背剩余 46 词'), subBatch)
+    u5w)
+  const sub19 = await text('.daily-words-page .page-sub')
+  ok('副标题说明这是整本该单元的词', sub19.includes('Unit 5 · 66 词'), sub19)
+  eq('单元里两个入口都写「背记本单元」',
+    [await text('.daily-words-page .unit-head .unit-study'), await text('.daily-words-page .go-study')],
+    ['背记本单元', '背记本单元'])
+  ok('单元表头带「单元测试」入口',
+    (await text('.daily-words-page .unit-head .unit-exam')).includes('单元测试'),
+    await text('.daily-words-page .unit-head .unit-exam'))
 
-  // 四种模式都只背这一批
+  // 需求 1：整单元进背记页，按每日任务量分页，但不再等第二天
   await click('.daily-words-page .unit-head .unit-study')
-  await waitFor(`!!document.querySelector('.flashcard-mode .word-text')`, '分批：进入背记')
-  await waitFor(`location.hash.includes('unit=5')`, '分批：hash 带 unit=5')
+  await waitFor(`!!document.querySelector('.flashcard-mode .word-text')`, '整单元：进入背记')
+  await waitFor(`location.hash.includes('unit=5')`, '整单元：hash 带 unit=5')
+  eq('范围条 = 今日任务 + 8 个单元', await count('.scope-bar .scope-tab'), 9)
   eq('范围条选中 Unit 5',
     await evaluate(`document.querySelector('.scope-bar .scope-tab.active')?.dataset.scope || ''`), '5')
-  eq('范围条 Unit 5 上标出第 1 批',
-    await evaluate(`document.querySelector('.scope-bar .scope-tab[data-scope="5"]')?.dataset.batch || ''`), '1')
-  eq('范围条 Unit 5 的词数改成这一批 20',
-    await text('.scope-bar .scope-tab[data-scope="5"] .scope-count'), '20')
-  const noteBatch = await text('.scope-note')
-  ok('提示行写清今天第 1/4 批 20 词、明天剩 46 词',
-    noteBatch.includes('本单元共 66 词') && noteBatch.includes('每天 20 词')
-      && noteBatch.includes('今天第 1/4 批（20 词）') && noteBatch.includes('明天接着背剩余 46 词'), noteBatch)
-  const badgeBatch = await text('.progress-badge')
-  ok('翻卡进度写 Unit 5 · 第 1/4 批 / 20 词', /^Unit 5 · 第 1\/4 批 \d+\/20$/.test(badgeBatch), badgeBatch)
-  const barBatch = await text('.student-bar')
-  ok('顶部计数也是这一批 20 词', barBatch.includes('Unit 5 · 第 1/4 批 0/20 词'), barBatch)
-  eq('翻卡首词是单元第一个词', await text('.flashcard-mode .word-text'), u5[0].word)
+  eq('范围条 Unit 5 标的是整单元 66 词',
+    await text('.scope-bar .scope-tab[data-scope="5"] .scope-count'), '66')
+  eq('背记页先落在第 1 / 4 页（每天 20 词）', await text('.scope-pager .scope-page'), '第 1 / 4 页 · 20 词')
+  eq('第 1 页时「上一页」不可点、「下一页」可点',
+    await evaluate(`[...document.querySelectorAll('.scope-pager .pager-btn')].map(b => b.disabled)`), [true, false])
+  const bar19 = await text('.student-bar')
+  ok('顶部计数写的是这一页 20 词', bar19.includes('Unit 5 0/20 词'), bar19)
+  const badge19 = await text('.progress-badge')
+  ok('翻卡进度写 Unit 5 / 20 词（不带批次字样）', /^Unit 5 \d+\/20$/.test(badge19), badge19)
+  eq('翻卡首词是单元第一个词', await text('.flashcard-mode .word-text'), u5w[0])
 
+  // 想多背就点「下一页」，不用等第二天
+  const clickUnitPager = i => evaluate(`(document.querySelectorAll('.scope-pager .pager-btn')[${i}].click(), true)`)
+  await clickUnitPager(1)
+  await waitFor(`document.querySelector('.scope-pager .scope-page')?.textContent.trim() === '第 2 / 4 页 · 20 词'`,
+    '整单元：翻到第 2 页')
+  eq('第 2 页首词是第 21 个词', await text('.flashcard-mode .word-text'), u5w[20])
+  ok('地址栏带上 page=2 可以收藏这一页',
+    (await evaluate('location.hash')).includes('page=2'), await evaluate('location.hash'))
+  ok('第 2 页重新从 0 / 20 开始记', /^Unit 5 0\/\d+$/.test(await text('.progress-badge')), await text('.progress-badge'))
+
+  await clickUnitPager(1)
+  await waitFor(`document.querySelector('.scope-pager .scope-page')?.textContent.trim() === '第 3 / 4 页 · 20 词'`,
+    '整单元：翻到第 3 页')
+  await clickUnitPager(1)
+  await waitFor(`document.querySelector('.scope-pager .scope-page')?.textContent.trim() === '第 4 / 4 页 · 6 词'`,
+    '整单元：翻到第 4 页')
+  eq('最后一页首词是第 61 个词', await text('.flashcard-mode .word-text'), u5w[60])
+  eq('最后一页「下一页」不可点、只剩「上一页」',
+    await evaluate(`[...document.querySelectorAll('.scope-pager .pager-btn')].map(b => b.disabled)`), [false, true])
+  const note19 = await text('.scope-note')
+  ok('最后一页提示可以去做本单元测试卷',
+    note19.includes('最后一页') && note19.includes('测试卷'), note19)
+  const entry19 = await text('.entry-row .entry-unit-exam')
+  ok('背记页出现整单元测试卷入口（66 词）', entry19.includes('Unit 5 测试卷（66 词）'), entry19)
+
+  await clickUnitPager(0)
+  await waitFor(`document.querySelector('.scope-pager .scope-page')?.textContent.trim() === '第 3 / 4 页 · 20 词'`,
+    '整单元：退到第 3 页')
+  eq('退回来首词是第 41 个词', await text('.flashcard-mode .word-text'), u5w[40])
+
+  // 四种模式背的是同一页
   await clickByText('.mode-selector .el-radio-button', '选择')
-  await waitFor(`!!document.querySelector('.quiz-mode .quiz-word')`, '分批：选择题渲染')
-  const quizProgBatch = await text('.quiz-progress')
-  ok('抽查（选择）也是同一批 20 词', /^Unit 5 · 第 1\/4 批 \d+\/20$/.test(quizProgBatch), quizProgBatch)
-  const quizWordBatch = await text('.quiz-word')
-  ok('选择题的词在这一批里', u5.slice(0, 20).some(w => w.word === quizWordBatch), quizWordBatch)
+  await waitFor(`!!document.querySelector('.quiz-mode .quiz-word')`, '整单元：选择题渲染')
+  const quizProg19 = await text('.quiz-progress')
+  ok('抽查（选择）换到同一页 20 词', /^Unit 5 \d+\/20$/.test(quizProg19), quizProg19)
+  const quizWord19 = await text('.quiz-word')
+  ok('选择题的词来自第 41–60 词', u5w.slice(40, 60).includes(quizWord19), quizWord19)
 
   await clickByText('.mode-selector .el-radio-button', '拼写')
-  await waitFor(`!!document.querySelector('.spelling-mode .mean-display')`, '分批：拼写渲染')
-  const spellProgBatch = await text('.spelling-progress')
-  ok('拼写也是同一批 20 词', /^Unit 5 · 第 1\/4 批 \d+\/20$/.test(spellProgBatch), spellProgBatch)
+  await waitFor(`!!document.querySelector('.spelling-mode .mean-display')`, '整单元：拼写渲染')
+  const spellProg19 = await text('.spelling-progress')
+  ok('拼写也是同一页 20 词', /^Unit 5 \d+\/20$/.test(spellProg19), spellProg19)
 
-  // 第二天：第一批 20 词都学过了 → 自动接着第 2 批（第 21–40 词）
+  // 第 1 页全背过之后再进来：自动接着第 2 页，但翻页仍然可以自己点
   await evaluate(`
     (() => {
       const sid = localStorage.getItem('word_review_current_student')
@@ -2555,34 +2589,16 @@ section('19. 单元按每日词数分批：设 20 词就只背 20 词，第二�
         progress[id] = { learnLevel: 1, nextReview: now + 86400000, lastLevelDate: yesterday }
       }
       localStorage.setItem('wr_' + sid + '_progress', JSON.stringify(progress))
-      const batches = JSON.parse(localStorage.getItem('wr_' + sid + '_unit_batches') || '{}')
-      const book = ${JSON.stringify(unitBook)}
-      batches[book] = { ...(batches[book] || {}), 5: { date: yesterday, batch: 1, size: 20 } }
-      localStorage.setItem('wr_' + sid + '_unit_batches', JSON.stringify(batches))
       return true
     })()
   `)
-  await browser.send('Page.reload', {}, S)
-  await sleep(400)
-  await waitFor(`(document.querySelector('.progress-badge')?.textContent || '').includes('第 2/4 批')`,
-    '分批：第二天进第 2 批')
-  const badgeDay2 = await text('.progress-badge')
-  ok('第二天自动进第 2/4 批 20 词', /^Unit 5 · 第 2\/4 批 \d+\/20$/.test(badgeDay2), badgeDay2)
-  const cardDay2 = await text('.flashcard-mode .word-text')
-  ok('第 2 批从第 21 个词起，不从头再来', u5.slice(20, 40).some(w => w.word === cardDay2), cardDay2)
-  const noteDay2 = await text('.scope-note')
-  ok('提示行改成今天第 2/4 批、剩余 26 词',
-    noteDay2.includes('今天第 2/4 批') && noteDay2.includes('明天接着背剩余 26 词'), noteDay2)
-
-  // 单词表也跟着走：第二天点 Unit 5 看到的是第 21–40 词
-  await go('/daily-words')
-  await waitFor(`document.querySelectorAll('.daily-words-page .unit-tab').length === 9`, '分批：第二天单词表')
-  await click('.daily-words-page .unit-tab[data-unit="5"]')
-  await waitFor(`document.querySelector('.daily-words-page .unit-title')?.textContent.trim() === 'Unit 5 · 第 2/4 批'`,
-    '分批：第二天单词表进第 2 批')
-  eq('第二天这一批是第 21–40 词',
-    await evaluate(`(() => [...document.querySelectorAll('.daily-words-page .cell-word')].map(e => e.textContent.trim()))()`),
-    u5.slice(20, 40).map(w => w.word))
+  await navigate(`${BASE}/manifest.json`)
+  await navigate(`${BASE}/#/study?unit=5`)
+  await waitFor(`document.querySelector('.scope-pager .scope-page')?.textContent.trim() === '第 2 / 4 页 · 20 词'`,
+    '整单元：第 1 页背完自动落在第 2 页')
+  eq('自动落回第 2 页时首词是第 21 个词', await text('.flashcard-mode .word-text'), u5w[20])
+  ok('地址栏还是这个单元的链接',
+    (await evaluate('location.hash')).includes('unit=5'), await evaluate('location.hash'))
 }
 
 // ============================================ 20. 无单元词本：整本翻页背记
@@ -2738,8 +2754,277 @@ section('20. 无单元词本（中考 2000）翻页背记')
   await waitFor(`!!document.querySelector('.home-page .task-count')`, '翻页：回首页')
 }
 
-// ================================================================ 21. 控制台
-section('21. 运行期控制台')
+// ============================================ 21. 翻卡评分：点了必须有反应
+section('21. 翻卡评分：认识 / 模糊 / 不认识点了都算数')
+{
+  const rateBook = await evaluate(`
+    (() => {
+      const books = JSON.parse(localStorage.getItem('word_review_local_books') || '[]')
+      const hit = books.find(b => b.name === '2025秋八上英语单词表')
+      return hit ? hit.id : ''
+    })()
+  `)
+  ok('八上词本还在（评分用例的前提）', !!rateBook)
+  const u1w = await evaluate(`
+    JSON.parse(localStorage.getItem('word_review_local_words') || '[]')
+      .filter(w => w.book_id === ${JSON.stringify(rateBook)})
+      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+      .filter(w => String(w.unit) === '1')
+      .map(w => w.word)
+  `)
+  eq('Unit 1 共 75 词', u1w.length, 75)
+
+  await evaluate(`
+    (() => {
+      const sid = localStorage.getItem('word_review_current_student')
+      localStorage.setItem('wr_' + sid + '_book', ${JSON.stringify(rateBook)})
+      localStorage.setItem('wr_' + sid + '_settings', JSON.stringify({ dailySize: 5, shuffle: false }))
+      for (const name of ['_tasks', '_progress', '_wrong', '_wrong_counts']) {
+        localStorage.removeItem('wr_' + sid + name)
+      }
+      return true
+    })()
+  `)
+  await navigate(`${BASE}/manifest.json`)
+  await navigate(`${BASE}/#/study?unit=1`)
+  await waitFor(`document.querySelector('.progress-badge')?.textContent.trim() === 'Unit 1 0/5'`,
+    '评分：Unit 1 第 1 页 5 词就绪')
+
+  // 三个按钮逐个点：每个点完都要换成下一个词、进度 +1，不能点了没反应
+  const ratingCases = [
+    ['认识', '.rating-good'],
+    ['模糊', '.rating-hard'],
+    ['不认识', '.rating-again']
+  ]
+  for (let i = 0; i < ratingCases.length; i++) {
+    const [label, sel] = ratingCases[i]
+    const before = await text('.flashcard-mode .word-text')
+    await click('.flashcard-wrapper')
+    ok(`点一下卡片就出现「${label}」按钮`, await waitForSoft(`!!document.querySelector(${JSON.stringify(sel)})`, 4000))
+    eq(`「${label}」按钮不是灰的（可以点）`,
+      await evaluate(`document.querySelector(${JSON.stringify(sel)})?.disabled === false`), true)
+    await click(sel)
+    await waitFor(`document.querySelector('.progress-badge')?.textContent.trim() === 'Unit 1 ${i + 1}/5'`,
+      `评分：点「${label}」后进度 +1`)
+    const after = await text('.flashcard-mode .word-text')
+    ok(`点「${label}」后确实换到下一个词`, after !== before && u1w.includes(after), `${before} → ${after}`)
+  }
+  eq('三次评价后停在第 4 个词', await text('.flashcard-mode .word-text'), u1w[3])
+
+  // 手抖连点两下：只算一次，不该把下一个词也顺手评掉
+  await click('.flashcard-wrapper')
+  ok('连点前答案已翻开', await waitForSoft(`!!document.querySelector('.rating-good')`, 4000))
+  const dbl = await evaluate(`
+    (() => {
+      const b = document.querySelector('.rating-good')
+      b.click()
+      b.click()
+      return true
+    })()
+  `)
+  ok('连点两下不报错', dbl)
+  await waitFor(`document.querySelector('.progress-badge')?.textContent.trim() === 'Unit 1 4/5'`,
+    '评分：连点两下只算一次')
+  await sleep(400)
+  eq('连点两下后进度没有多算', await text('.progress-badge'), 'Unit 1 4/5')
+  eq('连点两下后卡片已经换词', await text('.flashcard-mode .word-text'), u1w[4])
+
+  // 本地存储写不进去（空间满/被禁用）：评分照样往前走，不能卡在原地
+  const errsBefore21 = consoleErrors.length
+  await evaluate(`
+    (() => {
+      window.__origSetItem21 = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (String(key).includes('_progress')) throw new Error('QuotaExceededError')
+        return window.__origSetItem21.call(this, key, value)
+      }
+      return true
+    })()
+  `)
+  await click('.flashcard-wrapper')
+  ok('存储故障前答案已翻开', await waitForSoft(`!!document.querySelector('.rating-hard')`, 4000))
+  await click('.rating-hard')
+  await waitFor(`document.querySelector('.progress-badge')?.textContent.trim() === 'Unit 1 5/5'`,
+    '评分：本地存储写不进去也不卡住')
+  await evaluate(`(Storage.prototype.setItem = window.__origSetItem21, true)`)
+  const errs21 = consoleErrors.splice(errsBefore21)
+  ok('写不进去时有日志，不再是静默失败',
+    errs21.some(e => String(e).includes('本地存储写入失败')), errs21.slice(0, 3).join(' | '))
+  eq('存储故障时评分照样换到下一个词', await text('.flashcard-mode .word-text'), u1w[1])
+
+  // 队列最后一个词评「不认识」：不能原地重放（看着就像点了没反应）
+  let replayed = false
+  for (let n = 0; n < 40; n++) {
+    if (await exists('.flashcard-mode .encouragement')) break
+    const before = await text('.flashcard-mode .word-text')
+    await click('.flashcard-wrapper')
+    if (!(await waitForSoft(`!!document.querySelector('.rating-again')`, 4000))) break
+    await click('.rating-again')
+    if (await waitForSoft(`!!document.querySelector('.flashcard-mode .encouragement')`, 1500)) break
+    const after = await text('.flashcard-mode .word-text')
+    if (after === before) { replayed = true; break }
+  }
+  ok('最后一词点「不认识」不会原地重放', !replayed)
+  ok('评完最后一个词出现收工页', await exists('.flashcard-mode .encouragement'))
+}
+
+// ============================================ 22. 单元测试卷：整单元全出、有分数
+section('22. 单元测试卷：整单元全出、有分数、成绩留存')
+{
+  const examBook22 = await evaluate(`
+    (() => {
+      const books = JSON.parse(localStorage.getItem('word_review_local_books') || '[]')
+      const hit = books.find(b => b.name === '2025秋八上英语单词表')
+      return hit ? hit.id : ''
+    })()
+  `)
+  const u5w = await evaluate(`
+    JSON.parse(localStorage.getItem('word_review_local_words') || '[]')
+      .filter(w => w.book_id === ${JSON.stringify(examBook22)})
+      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+      .filter(w => String(w.unit) === '5')
+      .map(w => w.word)
+  `)
+  eq('Unit 5 共 66 词（单元卷题数）', u5w.length, 66)
+
+  await evaluate(`
+    (() => {
+      const sid = localStorage.getItem('word_review_current_student')
+      localStorage.setItem('wr_' + sid + '_book', ${JSON.stringify(examBook22)})
+      localStorage.setItem('wr_' + sid + '_settings', JSON.stringify({ dailySize: 20, shuffle: false }))
+      for (const name of ['_tasks', '_unit_exams', '_wrong', '_wrong_counts']) {
+        localStorage.removeItem('wr_' + sid + name)
+      }
+      return true
+    })()
+  `)
+  await navigate(`${BASE}/manifest.json`)
+  await navigate(`${BASE}/#/daily-words?unit=5`)
+  await waitFor(`document.querySelector('.daily-words-page .unit-title')?.textContent.trim() === 'Unit 5'`,
+    '单元卷：单词表定位到 Unit 5')
+  ok('单元表头有「单元测试」入口', await exists('.unit-head .unit-exam'))
+  await click('.unit-head .unit-exam')
+  await waitFor(`!!document.querySelector('.exam-intro')`, '单元卷：开始页')
+  const hash22 = await evaluate('location.hash')
+  ok('地址栏是带 unit=5 的测试卷', hash22.includes('/exam') && hash22.includes('unit=5'), hash22)
+  eq('标题写明是 Unit 5 单元测试卷', await text('.exam-intro .intro-title'), 'Unit 5 单元测试卷')
+  const intro22 = await text('.exam-intro .intro-text')
+  ok('说明里写整单元 66 个词全出、一题 1 分',
+    intro22.includes('整个单元 66 个单词') && intro22.includes('一题 1 分'), intro22)
+  ok('还没考过时不显示上次成绩', !(await exists('.exam-intro .unit-last')))
+  await click('.exam-start')
+  await waitFor(`document.querySelector('.exam-progress')?.textContent.trim() === '第 1 / 66 题'`,
+    '单元卷第 1 题')
+
+  // 单元卷：按词的释义点正确选项；wrongFirst > 0 时先把前几题故意点错
+  const answerUnitExam = wrongFirst => evaluate(`
+    (async () => {
+      ${CURRENT_BOOK_JS}
+      const words = JSON.parse(localStorage.getItem('word_review_local_words') || '[]')
+      const pool = bookId ? words.filter(x => x.book_id === bookId) : words
+      const meanOf = new Map()
+      for (const w of pool) {
+        const key = String(w.word || '').toLowerCase()
+        if (!meanOf.has(key)) meanOf.set(key, [])
+        meanOf.get(key).push(String(w.mean || ''))
+      }
+      const N = t => String(t || '').replace(/\\s+/g, ' ').trim()
+      const tick = () => new Promise(r => setTimeout(r, 20))
+      const prog = N(document.querySelector('.exam-progress')?.textContent)
+      const total = parseInt(String(prog).split('/')[1], 10)
+      if (!total) return { ok: false, reason: '读不到题数：' + prog }
+      let wrong = 0
+      for (let q = 0; q < total; q++) {
+        const word = N(document.querySelector('.exam-word')?.textContent)
+        const means = (meanOf.get(String(word).toLowerCase()) || []).map(N).filter(Boolean)
+        const opts = [...document.querySelectorAll('.exam-option')]
+        if (!means.length || opts.length !== 4) {
+          return { ok: false, at: q + 1, word, means, optCount: opts.length,
+            options: opts.map(o => N(o.querySelector('.option-text')?.textContent)) }
+        }
+        const texts = opts.map(o => N(o.querySelector('.option-text')?.textContent))
+        const hits = texts.map((t, i) => (means.includes(t) ? i : -1)).filter(i => i >= 0)
+        if (hits.length !== 1) {
+          return { ok: false, at: q + 1, word, means, options: texts, reason: '正确选项不唯一' }
+        }
+        const correct = hits[0]
+        const pick = (${wrongFirst} && q < ${wrongFirst}) ? (correct + 1) % 4 : correct
+        if (pick !== correct) wrong++
+        opts[pick].click()
+        await tick()
+        if (!opts[pick].classList.contains('is-picked')) {
+          return { ok: false, at: q + 1, word, reason: '点了选项却没选中' }
+        }
+        const buttons = [...document.querySelectorAll('.exam-actions button')]
+        const btn = buttons.find(b => (b.textContent || '').includes('下一题')) ||
+                    buttons.find(b => (b.textContent || '').includes('交卷'))
+        if (!btn) return { ok: false, at: q + 1, word, reason: '没有下一题/交卷按钮' }
+        btn.click()
+        await tick()
+      }
+      return { ok: true, filled: total, total, wrong }
+    })()
+  `)
+
+  const run1 = await answerUnitExam(0)
+  ok('66 题全部按正确释义作答', run1?.ok, JSON.stringify(run1))
+  eq('答满 66 题', run1?.filled, 66)
+  await click('.exam-submit')
+  await waitFor(`!!document.querySelector('.exam-result')`, '单元卷：出成绩')
+  eq('满分 66 / 66', await text('.result-score'), '66 / 66')
+  eq('满分评级 Excellent', await text('.result-grade'), 'Excellent')
+  ok('满分的提示说的是 66 个词',
+    (await text('.result-tip')).includes('66'), await text('.result-tip'))
+  eq('满分时不列错词', await count('.exam-result .wrong-card .el-table__row'), 0)
+  ok('成绩页有「历史最好 66/66」', (await text('.result-best')).includes('66/66'), await text('.result-best'))
+
+  const stored22 = await evaluate(`
+    (() => {
+      ${CURRENT_BOOK_JS}
+      const all = JSON.parse(localStorage.getItem('wr_' + sid + '_unit_exams') || '{}')
+      return (all[bookId] || {})['5'] || null
+    })()
+  `)
+  ok('单元成绩落到本地', !!stored22, JSON.stringify(stored22))
+  eq('落盘的分数是 66 / 66', stored22 && [stored22.score, stored22.total], [66, 66])
+  ok('落盘带了日期（上次考试那天）',
+    !!stored22 && /^\d{4}-\d{2}-\d{2}$/.test(String(stored22.date)), String(stored22 && stored22.date))
+
+  // 再测一次：故意错 6 题 → 60 / 66，评级按百分比（91%）算 Normal
+  await click('.exam-again')
+  await waitFor(`document.querySelector('.exam-progress')?.textContent.trim() === '第 1 / 66 题'`,
+    '单元卷：再测一次')
+  const run2 = await answerUnitExam(6)
+  ok('第二遍 66 题答完（前 6 题故意错）', run2?.ok && run2.wrong === 6, JSON.stringify(run2))
+  await click('.exam-submit')
+  await waitFor(`document.querySelector('.result-score')?.textContent.trim() === '60 / 66'`,
+    '单元卷：60 分成绩')
+  eq('6 题答错得 60 / 66', await text('.result-score'), '60 / 66')
+  eq('91% 评级 Normal', await text('.result-grade'), 'Normal')
+  eq('错词卡片列出 6 个词', await count('.exam-result .wrong-card .el-table__row'), 6)
+  ok('历史最好还是 66/66（不倒退）',
+    (await text('.result-best')).includes('66/66'), await text('.result-best'))
+
+  // 成绩回到单词表：本单元标「上次 60/66」
+  await click('.result-actions .back-words')
+  await waitFor(`document.querySelector('.daily-words-page .unit-title')?.textContent.trim() === 'Unit 5'`,
+    '单元卷：回单词表')
+  const score22 = await text('.daily-words-page .unit-head .unit-score')
+  ok('单词表标出本单元上次考了 60/66', score22.includes('60/66'), score22)
+
+  // 再进来一次开始页：上次成绩 + 历史最好都在
+  await go('/exam?unit=5')
+  await waitFor(`!!document.querySelector('.exam-intro')`, '单元卷：重新进入开始页')
+  const last22 = await text('.exam-intro .unit-last')
+  ok('开始页显示上次 60/66 与历史最好 66/66',
+    last22.includes('60/66') && last22.includes('66/66'), last22)
+
+  await go('/')
+  await waitFor(`!!document.querySelector('.app-sidebar')`, '单元卷：回首页')
+}
+
+// ================================================================ 23. 控制台
+section('23. 运行期控制台')
 {
   ok('无 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '))
   if (consoleWarnings.length) console.log(`  INFO  出现 ${consoleWarnings.length} 条 warning：${consoleWarnings.slice(0, 3).join(' | ')}`)

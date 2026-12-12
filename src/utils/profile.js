@@ -1,6 +1,7 @@
 // 学生档案：每个学生一份独立的本地记录，互不干扰
 // 命名空间：wr_<学生id>_<数据名>
 import { EBBINGHAUS } from './storage'
+import { unitKey } from './units'
 
 export const STUDENTS_KEY = 'word_review_students'
 export const CURRENT_KEY = 'word_review_current_student'
@@ -27,8 +28,15 @@ function read(key, fallback) {
   }
 }
 
+/** 写本地存储：空间不足/被禁用时不要抛错打断学习流程，返回是否写成功 */
 function write(key, value) {
-  localStorage.setItem(key, JSON.stringify(value))
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+    return true
+  } catch (e) {
+    console.error('[profile] 本地存储写入失败', key, e)
+    return false
+  }
 }
 
 export function todayStr(date = new Date()) {
@@ -279,17 +287,29 @@ export function dropTask(bookId) {
   write(scopedKey('tasks'), tasks)
 }
 
-// ---------- 单元分批（当前学生 + 词本） ----------
-// 记下每个单元背到第几批，第二天接着背该单元剩下的词
+// ---------- 单元测试成绩（当前学生 + 词本） ----------
+// 记下每个单元最近一次测试的分数，以及历史最好成绩
 
-export function getUnitBatches() {
-  return read(scopedKey('unit_batches'), {})
+export function getUnitExams() {
+  return read(scopedKey('unit_exams'), {})
 }
 
-export function saveUnitBatch(bookId, key, state) {
-  const all = getUnitBatches()
-  write(scopedKey('unit_batches'), { ...all, [bookId]: { ...(all[bookId] || {}), [key]: state } })
-  return state
+export function saveUnitExam(bookId, unit, result) {
+  const all = getUnitExams()
+  const byBook = { ...(all[bookId] || {}) }
+  const key = unitKey(unit)
+  const prev = byBook[key] || null
+  const score = Math.max(0, Math.round(Number(result?.score) || 0))
+  const total = Math.max(0, Math.round(Number(result?.total) || 0))
+  byBook[key] = {
+    date: result?.date || todayStr(),
+    score,
+    total,
+    best: Math.max(prev?.best || 0, score),
+    bestTotal: total
+  }
+  write(scopedKey('unit_exams'), { ...all, [bookId]: byBook })
+  return byBook[key]
 }
 
 // ---------- 设置（当前学生） ----------

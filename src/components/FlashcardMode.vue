@@ -45,13 +45,13 @@
         </div>
         <transition name="slide-up">
           <div v-if="showAnswer" class="rating-buttons">
-            <el-button class="rating-btn rating-again" :disabled="ratingLocked" @click="handleRating('again')">
+            <el-button class="rating-btn rating-again" @click="handleRating('again')">
               <span class="rating-key">1</span><span class="rating-text">不认识</span><span class="rating-desc">稍后再出现</span>
             </el-button>
-            <el-button class="rating-btn rating-hard" :disabled="ratingLocked" @click="handleRating('hard')">
+            <el-button class="rating-btn rating-hard" @click="handleRating('hard')">
               <span class="rating-key">2</span><span class="rating-text">模糊</span><span class="rating-desc">降低等级</span>
             </el-button>
-            <el-button class="rating-btn rating-good" :disabled="ratingLocked" @click="handleRating('good')">
+            <el-button class="rating-btn rating-good" @click="handleRating('good')">
               <span class="rating-key">3</span><span class="rating-text">认识</span><span class="rating-desc">提升等级</span>
             </el-button>
           </div>
@@ -107,7 +107,6 @@ const currentWord = ref(null)
 const showAnswer = ref(false)
 const studiedCount = ref(0)
 const totalCount = ref(0)
-const ratingLocked = ref(false)
 const loading = ref(false)
 const noAnimation = ref(false)
 const showFireworks = ref(false)
@@ -208,12 +207,20 @@ function swipeRate(type) {
 
 function handleRating(type) {
   const word = currentWord.value
-  if (ratingLocked.value || !word) return
-  ratingLocked.value = true
+  // 评分只在答案翻开后有效。评完立刻收起答案并切到下一个词，
+  // 所以连点/重复点第二次就被这里挡住，不会把下一个词也顺手评掉。
+  if (!word || !showAnswer.value) return
+  showAnswer.value = false
 
-  if (type === 'again') wordStore.markWrong(word.id)
-  else if (type === 'hard') wordStore.markHard(word.id)
-  else wordStore.markRight(word.id)
+  try {
+    if (type === 'again') wordStore.markWrong(word.id)
+    else if (type === 'hard') wordStore.markHard(word.id)
+    else wordStore.markRight(word.id)
+  } catch (e) {
+    // 本地存储写不进去也不要卡住背记流程，提示一下继续下一个词
+    console.error('[flashcard] 记录评分失败', e)
+    ElMessage.warning('本地存储写入失败，可能是空间不足')
+  }
 
   if (!seenIds.has(word.id)) {
     seenIds.add(word.id)
@@ -222,7 +229,8 @@ function handleRating(type) {
 
   // 不认识的词插到第 4 个（后面第 3 个之后），模糊的词插到第 9 个，
   // 每个词只重排一次，避免无限循环；顺序与任务保持一致。
-  if (type !== 'good' && !requeued.has(word.id)) {
+  // 队列里没别的词了就不再插回：否则同一个词原地重放，看着像“点了没反应”。
+  if (type !== 'good' && !requeued.has(word.id) && queue.value.length) {
     requeued.add(word.id)
     const offset = type === 'again' ? 3 : 8
     const pos = Math.min(offset, queue.value.length)
@@ -238,7 +246,7 @@ function handleRating(type) {
     showFireworks.value = true
     playFinish()
   }
-  setTimeout(() => { noAnimation.value = false; ratingLocked.value = false }, 250)
+  setTimeout(() => { noAnimation.value = false }, 250)
 }
 
 function handleKeydown(e) {

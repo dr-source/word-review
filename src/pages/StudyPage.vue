@@ -47,10 +47,9 @@
           class="scope-tab"
           :class="{ active: wordStore.scope?.type === 'unit' && scopeUnitKey === g.key }"
           :data-scope="g.key"
-          :data-batch="batches[g.key]?.count > 1 ? batches[g.key].batch : null"
           @click="pickScope({ type: 'unit', unit: g.unit })"
         >
-          {{ g.label }}<template v-if="batches[g.key]?.count > 1"> · 第 {{ batches[g.key].batch }}/{{ batches[g.key].count }} 批</template><span class="scope-count">{{ batches[g.key]?.batchSize ?? g.rows.length }}</span>
+          {{ g.label }}<span class="scope-count">{{ g.rows.length }}</span>
         </button>
       </template>
       <template v-else>
@@ -73,7 +72,21 @@
         </button>
       </template>
     </div>
-    <p v-if="wordStore.scopeBatch" class="scope-note">{{ scopeNote }}</p>
+    <!-- 单元内翻页：每天按任务量背一页，想多背随时点下一页，不用等第二天 -->
+    <div v-if="unitPager" class="scope-pager">
+      <button class="scope-tab pager-btn" :disabled="unitPager.page <= 1" @click="prevUnitPage">◀ 上一页</button>
+      <span class="scope-page">{{ unitPagerText }}</span>
+      <button
+        class="scope-tab pager-btn"
+        :disabled="unitPager.page >= unitPager.count"
+        @click="nextUnitPage"
+      >
+        下一页 ▶
+      </button>
+    </div>
+    <p v-if="unitPager && unitPager.page >= unitPager.count" class="scope-note">
+      本单元已是最后一页，可以去做{{ wordStore.scopeLabel }} 测试卷看看掌握情况。
+    </p>
 
     <!-- 每日任务设置：四种模式共用同一批词 -->
     <el-card class="task-settings" shadow="never">
@@ -160,6 +173,13 @@
         📖 今日单词表（{{ wordStore.scopeWords.length }} 词 + 中文释义）
       </el-button>
       <el-button class="entry-exam" @click="router.push('/exam')">📄 100 词测试卷</el-button>
+      <el-button
+        v-if="wordStore.scope?.type === 'unit'"
+        class="entry-unit-exam"
+        @click="goUnitExam"
+      >
+        📄 {{ wordStore.scopeLabel }} 测试卷（{{ unitWordCount }} 词）
+      </el-button>
     </div>
 
     <!-- 词本选择弹窗 -->
@@ -209,20 +229,22 @@ const taskKey = ref(0)
 
 /** 词本里有几个单元：一组（未分单元）就改用整本翻页 */
 const unitGroups = computed(() => (wordStore.wordList.length ? groupByUnit(wordStore.wordList) : []))
-/** 每个单元今天的批次：标签上显示这一批有几词、第几批 */
-const batches = computed(() => {
-  const map = {}
-  for (const g of unitGroups.value) map[g.key] = wordStore.unitBatchInfo(g.unit)
-  return map
-})
-/** 单元分批时的提示：今天背哪一批、明天还剩多少 */
-const scopeNote = computed(() => {
-  const b = wordStore.scopeBatch
-  if (!b) return ''
-  const head = `本单元共 ${b.total} 词 · 每天 ${b.size} 词 · 今天第 ${b.batch}/${b.count} 批（${b.words.length} 词）`
-  return b.after ? `${head}，明天接着背剩余 ${b.after} 词` : `${head}，这是本单元最后一批`
-})
 const scopeUnitKey = computed(() => unitKey(wordStore.scope?.unit))
+/** 当前单元范围的分页：第几页 / 共几页，单元标签与翻页按钮都按它来 */
+const unitPager = computed(() => {
+  if (wordStore.scope?.type !== 'unit') return null
+  return { page: wordStore.scopeUnitPage, count: wordStore.scopeUnitPageCount }
+})
+const unitPagerText = computed(() => {
+  const pager = unitPager.value
+  if (!pager) return ''
+  return `第 ${pager.page} / ${pager.count} 页 · ${wordStore.scopeSize} 词`
+})
+/** 当前单元整本有多少词（做测试卷的题数） */
+const unitWordCount = computed(() => {
+  const g = unitGroups.value.find(x => x.key === scopeUnitKey.value)
+  return g ? g.rows.length : 0
+})
 /** 0 = 今日任务，>0 = 整本第几页；翻页按钮沿用同一个口径 */
 const currentPage = computed(() => (wordStore.scope?.type === 'page' ? wordStore.scopePage : 0))
 const pagerText = computed(() => {
@@ -232,10 +254,12 @@ const pagerText = computed(() => {
   return `第 ${currentPage.value} / ${wordStore.scopePageCount} 页 · ${wordStore.scopeSize} 词`
 })
 
-/** 当前范围写进 query，刷新/复制链接后还是同一个单元或同一页 */
+/** 当前范围写进 query，刷新/复制链接后还是同一个单元、同一页 */
 function scopeQuery() {
   const s = wordStore.scope || {}
-  if (s.type === 'unit') return { unit: s.unit === '' ? 'none' : s.unit }
+  if (s.type === 'unit') {
+    return { unit: s.unit === '' ? 'none' : s.unit, page: String(wordStore.scopeUnitPage) }
+  }
   if (s.type === 'page') return { page: String(wordStore.scopePage) }
   return {}
 }
@@ -244,6 +268,18 @@ function pickScope(next) {
   wordStore.setScope(next)
   router.replace({ path: '/study', query: scopeQuery() })
   taskKey.value++
+}
+
+function prevUnitPage() {
+  const p = unitPager.value?.page || 1
+  if (p <= 1) return
+  pickScope({ type: 'unit', unit: wordStore.scope.unit, page: p - 1 })
+}
+
+function nextUnitPage() {
+  const pager = unitPager.value
+  if (!pager || pager.page >= pager.count) return
+  pickScope({ type: 'unit', unit: wordStore.scope.unit, page: pager.page + 1 })
 }
 
 function prevPage() {
@@ -265,11 +301,16 @@ function goDaily() {
   router.push({ path: '/daily-words', query: scopeQuery() })
 }
 
-/** 按 /study?unit=5 / /study?page=2 恢复范围，没有参数就回到今日任务 */
+function goUnitExam() {
+  const s = wordStore.scope || {}
+  router.push({ path: '/exam', query: { unit: s.unit === '' ? 'none' : s.unit } })
+}
+
+/** 按 /study?unit=5&page=2 / /study?page=2 恢复范围，没有参数就回到今日任务 */
 function applyQueryScope() {
   const q = route.query
   if (q.unit !== undefined && q.unit !== null) {
-    wordStore.setScope({ type: 'unit', unit: q.unit === 'none' ? '' : q.unit })
+    wordStore.setScope({ type: 'unit', unit: q.unit === 'none' ? '' : q.unit, page: q.page })
   } else if (q.page !== undefined && q.page !== null) {
     wordStore.setScope({ type: 'page', page: Number(q.page) })
   } else {
@@ -297,9 +338,9 @@ onMounted(async () => {
 function applyDailySize(size) {
   wordStore.setDailySize(size)
   wordStore.regenerateTask(bookStore.currentBookId)
-  // 改每页词数后页数会变，把当前页夹回有效范围
-  if (wordStore.scope?.type === 'page') {
-    wordStore.setScope({ type: 'page', page: wordStore.scopePage })
+  // 改每日词数后页数会变：store 里已经把范围夹回有效页，这里同步一下 URL
+  const type = wordStore.scope?.type
+  if (type === 'page' || type === 'unit') {
     router.replace({ path: '/study', query: scopeQuery() })
   }
   taskKey.value++
@@ -416,6 +457,14 @@ async function confirmBook() {
 .scope-page {
   font-size: 12px;
   color: var(--color-text-muted);
+}
+/* 单元内翻页条：上一页 / 第几页 / 下一页 */
+.scope-pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: -4px 0 12px;
 }
 .scope-note {
   margin: -4px 0 12px;

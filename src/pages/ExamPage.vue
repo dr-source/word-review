@@ -2,9 +2,18 @@
   <div class="exam-page">
     <!-- 开始页 -->
     <el-card v-if="stage === 'intro'" class="exam-intro" shadow="never">
-      <h2 class="intro-title">单词测试卷</h2>
+      <h2 class="intro-title">{{ examTitle }}</h2>
       <p class="intro-text">
-        从当前词本随机抽 {{ size }} 个单词、打乱顺序，看英文选中文，一题 1 分，满分 {{ size }} 分。
+        <template v-if="isUnitExam">
+          整个单元 {{ size }} 个单词全部出题、打乱顺序，看英文选中文，一题 1 分，满分 {{ size }} 分。
+        </template>
+        <template v-else>
+          从当前词本随机抽 {{ size }} 个单词、打乱顺序，看英文选中文，一题 1 分，满分 {{ size }} 分。
+        </template>
+      </p>
+      <p class="intro-text unit-last" v-if="isUnitExam && lastExam">
+        上次 {{ lastExam.date }} 考了 <strong class="unit-last-score">{{ lastExam.score }}/{{ lastExam.total }}</strong>，
+        历史最好 {{ lastExam.best }}/{{ lastExam.bestTotal }}。
       </p>
       <p class="intro-text priority-note" v-if="priorityCount > 0">
         错题本里还有 <strong class="priority-count">{{ priorityCount }}</strong> 个词没记牢，会优先收进这次的卷子里；跨天答对 2 次才移出错题本。
@@ -16,7 +25,8 @@
         <li><strong>{{ Math.ceil(size * 0.9) }} 分以下</strong> → Come on</li>
       </ul>
       <p class="intro-text" v-if="poolCount === 0" style="color: #EF4444;">
-        当前词本还没有可出题的单词，先去「单词管理」导入词表。
+        <template v-if="isUnitExam">这个单元还没有可出题的单词，先去「单词管理」检查词表。</template>
+        <template v-else>当前词本还没有可出题的单词，先去「单词管理」导入词表。</template>
       </p>
       <el-button
         class="exam-start"
@@ -32,7 +42,7 @@
     <!-- 答题 -->
     <div v-else-if="stage === 'testing'" class="exam-testing">
       <div class="exam-header">
-        <span class="mode-badge">📄 单词测试卷</span>
+        <span class="mode-badge">📄 {{ examTitle }}</span>
         <span class="exam-progress">第 {{ index + 1 }} / {{ questions.length }} 题</span>
       </div>
       <el-progress :percentage="answeredPct" :stroke-width="6" :show-text="false" color="#4A6CF7" />
@@ -68,9 +78,16 @@
         <p class="result-score">{{ score }}<span class="result-total"> / {{ questions.length }}</span></p>
         <p class="result-grade" :class="'grade-' + gradeClass">{{ grade.label }}</p>
         <p class="result-tip">{{ grade.tip }}</p>
+        <p class="result-best" v-if="isUnitExam && lastExam">
+          历史最好 {{ lastExam.best }}/{{ lastExam.bestTotal }}
+        </p>
         <div class="result-actions">
           <el-button class="exam-again" @click="start">再测一次</el-button>
-          <el-button type="primary" @click="router.push('/study')">回去背词</el-button>
+          <template v-if="isUnitExam">
+            <el-button type="primary" class="back-unit" @click="goUnitStudy">回本单元背记</el-button>
+            <el-button class="back-words" @click="goUnitWords">回单词表</el-button>
+          </template>
+          <el-button v-else type="primary" @click="router.push('/study')">回去背词</el-button>
         </div>
       </el-card>
 
@@ -89,16 +106,19 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useBookStore } from '../stores/bookStore'
 import { useWordStore } from '../stores/wordStore'
 import { pickDistractors } from '../utils/distractors'
-import { EXAM_SIZE, examGrade, pickExamWords } from '../utils/exam'
+import { EXAM_SIZE, examGrade, pickExamWords, unitExamPool } from '../utils/exam'
+import { unitKey, unitLabel } from '../utils/units'
+import { getUnitExams, saveUnitExam } from '../utils/profile'
 import { playFinish, playTap } from '../composables/useSound'
 import Fireworks from '../components/Fireworks.vue'
 
 const router = useRouter()
+const route = useRoute()
 const bookStore = useBookStore()
 const wordStore = useWordStore()
 
@@ -109,15 +129,31 @@ const index = ref(0)
 const submitted = ref(false)
 const showFireworks = ref(false)
 const finishPlayed = ref(false)
+/** 上次的单元测试成绩（进入页面时从本地读，交卷后立刻刷新） */
+const lastExam = ref(null)
 
-const poolCount = computed(() => wordStore.wordList.filter(w => w.word && w.mean).length)
-const size = computed(() => Math.min(EXAM_SIZE, poolCount.value))
+/** URL 带 ?unit=5 就是单元卷：整单元全出，一题 1 分，满分 = 单元词数 */
+const unitParam = computed(() => {
+  const u = route.query.unit
+  return u === undefined || u === null ? '' : String(u)
+})
+const isUnitExam = computed(() => unitParam.value !== '')
+const examTitle = computed(() => (isUnitExam.value ? `${unitLabel(unitParam.value)} 单元测试卷` : '单词测试卷'))
+
+/** 出题池：单元卷用整个单元，整本卷用当前词本全部词 */
+const poolWords = computed(() => (
+  isUnitExam.value ? unitExamPool(wordStore.wordList, unitParam.value) : wordStore.wordList
+))
+const poolCount = computed(() => poolWords.value.filter(w => w.word && w.mean).length)
+const size = computed(() => (
+  isUnitExam.value ? poolCount.value : Math.min(EXAM_SIZE, poolCount.value)
+))
 /** 错题本里的词（按错得多的排前面），一定会进卷子 */
 const priorityIds = computed(() => wordStore.wrongWordList
   .slice()
   .sort((a, b) => b.wrongCount - a.wrongCount)
   .map(w => w.id)
-  .filter(id => wordStore.wordList.some(w => w.id === id && w.word && w.mean)))
+  .filter(id => poolWords.value.some(w => w.id === id && w.word && w.mean)))
 const priorityCount = computed(() => Math.min(priorityIds.value.length, size.value))
 const current = computed(() => questions.value[index.value] || null)
 const answeredCount = computed(() => answers.value.filter(a => a >= 0).length)
@@ -131,9 +167,10 @@ const score = computed(() => {
 })
 
 const grade = computed(() => {
-  // 题量不足 100 时按比例折算成百分制的评级
-  const pct = questions.value.length ? (score.value / questions.value.length) * 100 : 0
-  return examGrade(pct)
+  // 题量不是 100 时按百分比算评级，提示里的词数用 total 说准
+  const total = questions.value.length
+  const pct = total ? (score.value / total) * 100 : 0
+  return examGrade(pct, total)
 })
 
 const gradeClass = computed(() => {
@@ -162,11 +199,20 @@ onMounted(async () => {
     bookStore.selectBook(bookStore.bookList[0].id)
   }
   if (bookStore.currentBookId) await wordStore.loadWords(bookStore.currentBookId)
+  refreshLastExam()
 })
+
+/** 读上次的单元成绩：换词本、交卷后都要重读 */
+function refreshLastExam() {
+  const bookId = bookStore.currentBookId
+  if (!isUnitExam.value || !bookId) { lastExam.value = null; return }
+  lastExam.value = (getUnitExams()[bookId] || {})[unitKey(unitParam.value)] || null
+}
 
 /** 抽词 + 提前把四选项都生成好，答题时不再临时算，卷子才稳定 */
 function buildQuestions() {
-  const picked = pickExamWords(wordStore.wordList, size.value, Math.random, {
+  // 选项从整个词本里挑干扰项，单元卷也能借别的单元的词当干扰
+  const picked = pickExamWords(poolWords.value, size.value, Math.random, {
     priorityIds: priorityIds.value
   })
   return picked.map(w => {
@@ -220,11 +266,28 @@ function submit() {
     if (answers.value[i] === q.correctIdx) wordStore.markRight(q.word.id)
     else wordStore.markWrong(q.word.id)
   })
+  // 单元卷的成绩落盘，单词表和背记页就能显示「上次多少分」
+  if (isUnitExam.value) {
+    saveUnitExam(bookStore.currentBookId, unitParam.value, {
+      score: score.value,
+      total: questions.value.length
+    })
+    refreshLastExam()
+  }
   if (!finishPlayed.value) {
     finishPlayed.value = true
     showFireworks.value = true
     playFinish()
   }
+}
+
+/** 成绩页的去向：单元卷直接回到本单元的背记 / 单词表 */
+function goUnitStudy() {
+  router.push({ path: '/study', query: { unit: unitParam.value } })
+}
+
+function goUnitWords() {
+  router.push({ path: '/daily-words', query: { unit: unitParam.value } })
 }
 </script>
 
@@ -236,6 +299,8 @@ function submit() {
 .intro-rules { margin: 12px 0 0 18px; font-size: 13px; line-height: 1.9; color: var(--color-text-secondary); }
 .priority-note { color: #B45309; }
 .priority-count { color: #DC2626; }
+.unit-last { color: #4A6CF7; }
+.unit-last-score { font-size: 15px; }
 .exam-start { margin-top: 18px; }
 .exam-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .mode-badge { font-weight: 600; font-size: 15px; }
@@ -282,7 +347,8 @@ function submit() {
 .grade-normal { color: #4A6CF7; }
 .grade-comeon { color: #EF4444; }
 .result-tip { margin-top: 8px; font-size: 14px; color: var(--color-text-secondary); }
-.result-actions { display: flex; justify-content: center; gap: 10px; margin-top: 18px; }
+.result-best { margin-top: 4px; font-size: 12px; color: var(--color-text-muted); }
+.result-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .wrong-card { margin-top: 16px; border-radius: var(--radius-xl); }
 .wrong-title { font-size: 14px; font-weight: 600; color: var(--color-text); margin-bottom: 10px; }
 @media (max-width: 640px) {
