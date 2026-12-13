@@ -86,7 +86,7 @@
               上次 {{ examScoreOf(g.key).score }}/{{ examScoreOf(g.key).total }}
             </span>
             <div class="unit-actions" v-if="unitTabs.length > 1">
-              <el-button size="small" class="unit-exam" @click="goUnitExam(g.unit)">📄 单元测试</el-button>
+              <el-button type="primary" size="small" class="unit-exam" @click="goUnitExam(g.unit)">📄 单元测试</el-button>
               <el-button v-if="activeUnit !== 'today'" size="small" class="unit-study" @click="goStudy">{{ activeUnitLabel }}</el-button>
             </div>
           </div>
@@ -132,24 +132,33 @@
               </template>
             </el-table-column>
           </el-table>
-          <!-- 表尾再放一条翻页条：一页 30 词要往下滚，滚到底也能直接翻 -->
-          <div v-if="unitGroup && unitPageCount > 1" class="page-pager unit-pager unit-pager-bottom">
+          <!-- 表尾再放一条翻页条：一页 30 词要往下滚，滚到底也能直接翻、直接做单元卷 -->
+          <div v-if="unitGroup" class="page-pager unit-pager unit-pager-bottom">
+            <template v-if="unitPageCount > 1">
+              <button
+                type="button"
+                class="pager-btn unit-prev-bottom"
+                :disabled="unitPage <= 1"
+                @click="prevUnitPage"
+              >
+                ◀ 上一页
+              </button>
+              <span class="pager-text">{{ unitPagerText }}</span>
+              <button
+                type="button"
+                class="pager-btn unit-next-bottom"
+                :disabled="unitPage >= unitPageCount"
+                @click="nextUnitPage"
+              >
+                下一页 ▶
+              </button>
+            </template>
             <button
               type="button"
-              class="pager-btn unit-prev-bottom"
-              :disabled="unitPage <= 1"
-              @click="prevUnitPage"
+              class="pager-btn pager-exam pager-exam-bottom"
+              @click="goUnitExam(unitGroup.unit)"
             >
-              ◀ 上一页
-            </button>
-            <span class="pager-text">{{ unitPagerText }}</span>
-            <button
-              type="button"
-              class="pager-btn unit-next-bottom"
-              :disabled="unitPage >= unitPageCount"
-              @click="nextUnitPage"
-            >
-              下一页 ▶
+              📄 {{ unitGroup.label }} 测试卷（{{ unitTotal }} 词）
             </button>
           </div>
         </div>
@@ -486,9 +495,14 @@ onMounted(async () => {
 .pager-btn:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary); }
 .pager-btn:disabled { opacity: .45; cursor: default; }
 .pager-text { font-size: 12px; color: var(--color-text-muted); }
-/* 单元视图的翻页条：页数说明要一眼看清，单元测试入口要有存在感 */
+/* 单元视图的翻页条：页数说明要一眼看清，单元测试入口要实心抓眼 */
 .unit-pager .pager-text { color: var(--color-text-secondary); font-weight: 600; }
-.unit-pager .pager-exam { border-color: var(--color-primary); color: var(--color-primary); }
+.unit-pager .pager-exam {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: white;
+}
+.unit-pager .pager-exam:hover:not(:disabled) { color: white; filter: brightness(1.06); }
 .unit-pager-bottom { margin: 8px 0 4px 10px; }
 .unit-actions {
   margin-left: auto;

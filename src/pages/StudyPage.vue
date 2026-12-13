@@ -83,9 +83,12 @@
       >
         下一页 ▶
       </button>
+      <button class="scope-tab pager-btn scope-unit-exam" @click="goUnitExam">
+        📄 本单元测试卷（{{ unitWordCount }} 词）
+      </button>
     </div>
     <p v-if="unitPager && unitPager.page >= unitPager.count" class="scope-note">
-      本单元已是最后一页，可以去做{{ wordStore.scopeLabel }} 测试卷看看掌握情况。
+      本单元已是最后一页，点上面「本单元测试卷」看看掌握情况。
     </p>
 
     <!-- 每日任务设置：四种模式共用同一批词 -->
@@ -458,13 +461,18 @@ async function confirmBook() {
   font-size: 12px;
   color: var(--color-text-muted);
 }
-/* 单元内翻页条：上一页 / 第几页 / 下一页 */
+/* 单元内翻页条：上一页 / 第几页 / 下一页，末尾常驻本单元测试卷 */
 .scope-pager {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
   margin: -4px 0 12px;
+}
+.scope-pager .scope-unit-exam {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: white;
 }
 .scope-note {
   margin: -4px 0 12px;

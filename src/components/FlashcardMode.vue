@@ -66,7 +66,10 @@
           <p class="encourage-main">{{ encouragement }}</p>
           <p class="encourage-extra">{{ extra }}</p>
         </div>
-        <el-button type="primary" @click="restart">再背一遍</el-button>
+        <el-button v-if="unitExamUnit !== null" type="primary" class="finish-unit-exam" @click="goUnitExam">
+          📄 做{{ wordStore.scopeLabel }} 测试卷（{{ scopeWordCount }} 词）
+        </el-button>
+        <el-button :type="unitExamUnit !== null ? 'default' : 'primary'" @click="restart">再背一遍</el-button>
       </el-empty>
     </template>
     <el-empty v-else description="今天还没有待背的单词">
@@ -88,6 +91,7 @@ import Fireworks from './Fireworks.vue'
 import { MAIN_ENCOURAGEMENT, pickExtra } from '../utils/encouragement'
 import { todayStr } from '../utils/profile'
 import { syllableLine } from '../utils/syllable'
+import { unitKey } from '../utils/units'
 
 const props = defineProps({ bookId: { type: [Number, String], default: 0 } })
 const router = useRouter()
@@ -136,6 +140,18 @@ const syllables = computed(() => {
   const line = syllableLine(word.phonetic)
   return line.includes('·') ? line : ''
 })
+
+/** 背完一个单元就地把整单元测试卷递到手上；不是单元范围就没有这一项 */
+const unitExamUnit = computed(() => (wordStore.scope?.type === 'unit' ? wordStore.scope.unit ?? '' : null))
+/** 卷子考的是整个单元，不是当前这一页 */
+const scopeWordCount = computed(() => {
+  if (wordStore.scope?.type !== 'unit') return 0
+  const key = unitKey(wordStore.scope.unit)
+  return wordStore.wordList.filter(w => unitKey(w.unit) === key).length
+})
+function goUnitExam() {
+  router.push({ path: '/exam', query: { unit: wordStore.scope?.unit || 'none' } })
+}
 
 watch(() => props.bookId, async (id) => { if (id) await startStudy() }, { immediate: true })
 onMounted(() => window.addEventListener('keydown', handleKeydown))

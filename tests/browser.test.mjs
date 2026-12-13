@@ -2583,7 +2583,7 @@ section('19. 单元视图按每日词数翻页（下一页），每个单元都�
     await text('.scope-bar .scope-tab[data-scope="5"] .scope-count'), '66')
   eq('背记页先落在第 1 / 4 页（每天 20 词）', await text('.scope-pager .scope-page'), '第 1 / 4 页 · 20 词')
   eq('第 1 页时「上一页」不可点、「下一页」可点',
-    await evaluate(`[...document.querySelectorAll('.scope-pager .pager-btn')].map(b => b.disabled)`), [true, false])
+    await evaluate(`[...document.querySelectorAll('.scope-pager .pager-btn:not(.scope-unit-exam)')].map(b => b.disabled)`), [true, false])
   const bar19 = await text('.student-bar')
   ok('顶部计数写的是这一页 20 词', bar19.includes('Unit 5 0/20 词'), bar19)
   const badge19 = await text('.progress-badge')
@@ -2608,7 +2608,7 @@ section('19. 单元视图按每日词数翻页（下一页），每个单元都�
     '整单元：翻到第 4 页')
   eq('最后一页首词是第 61 个词', await text('.flashcard-mode .word-text'), u5w[60])
   eq('最后一页「下一页」不可点、只剩「上一页」',
-    await evaluate(`[...document.querySelectorAll('.scope-pager .pager-btn')].map(b => b.disabled)`), [false, true])
+    await evaluate(`[...document.querySelectorAll('.scope-pager .pager-btn:not(.scope-unit-exam)')].map(b => b.disabled)`), [false, true])
   const note19 = await text('.scope-note')
   ok('最后一页提示可以去做本单元测试卷',
     note19.includes('最后一页') && note19.includes('测试卷'), note19)
@@ -2666,6 +2666,55 @@ section('19. 单元视图按每日词数翻页（下一页），每个单元都�
   eq('自动落回第 2 页时首词是第 21 个词', await text('.flashcard-mode .word-text'), u5w[20])
   ok('地址栏还是这个单元的链接',
     (await evaluate('location.hash')).includes('unit=5'), await evaluate('location.hash'))
+
+  // 单元测试卷入口三处齐备：单词表表尾、背记页翻页条、背完一页之后的完成页
+  await navigate(`${BASE}/manifest.json`)
+  await navigate(`${BASE}/#/daily-words`)
+  await waitFor(`document.querySelectorAll('.daily-words-page .unit-tab').length === 9`, '单元卷入口：单元标签')
+  await click('.daily-words-page .unit-tab[data-unit="5"]')
+  await waitFor(`document.querySelector('.daily-words-page .unit-title')?.textContent.trim() === 'Unit 5'`,
+    '单元卷入口：只看 Unit 5')
+  const bottomExam19 = await text('.daily-words-page .pager-exam-bottom')
+  ok('单词表表尾翻页条也带单元测试卷入口（滚到底就能点）',
+    bottomExam19.includes('Unit 5 测试卷（66 词）'), bottomExam19)
+  await click('.daily-words-page .pager-exam-bottom')
+  await waitFor(`!!document.querySelector('.exam-intro')`, '单元卷入口：从表尾进卷子')
+  eq('表尾入口进的是 Unit 5 的卷子', await text('.intro-title'), 'Unit 5 单元测试卷')
+  ok('卷子说明写整个单元 66 词全部出题',
+    (await text('.intro-text')).includes('整个单元 66 个单词'), await text('.intro-text'))
+  await click('.exam-start')
+  await waitFor(`!!document.querySelector('.exam-progress')`, '单元卷入口：开始答题')
+  eq('Unit 5 的卷子一共 66 题', await text('.exam-progress'), '第 1 / 66 题')
+
+  // 背记页：翻页条上常驻「本单元测试卷」，不用滚到底部、也不用背到最后一页
+  await go('/study?unit=5')
+  await waitFor(`document.querySelector('.scope-pager .scope-page')?.textContent.trim() === '第 2 / 4 页 · 20 词'`,
+    '单元卷入口：回到 Unit 5 第 2 页')
+  const scopeExam19 = await text('.scope-pager .scope-unit-exam')
+  ok('背记页翻页条上就有本单元测试卷（66 词）',
+    scopeExam19.includes('本单元测试卷（66 词）'), scopeExam19)
+  await click('.scope-pager .scope-unit-exam')
+  await waitFor(`!!document.querySelector('.exam-intro')`, '单元卷入口：从翻页条进卷子')
+  eq('翻页条入口进的也是 Unit 5 的卷子', await text('.intro-title'), 'Unit 5 单元测试卷')
+
+  // 一页背完的完成页：直接把测验递到手边
+  await go('/study?unit=5&page=4')
+  await waitFor(`document.querySelector('.scope-pager .scope-page')?.textContent.trim() === '第 4 / 4 页 · 6 词'`,
+    '单元卷入口：Unit 5 最后一页')
+  let rateGuard = 0
+  while (!(await exists('.finish-unit-exam')) && rateGuard++ < 20) {
+    if (!(await exists('.rating-good'))) await evaluate(`(document.querySelector('.flashcard-wrapper').click(), true)`)
+    await waitFor(`(() => { const b = document.querySelector('.rating-good'); return !!b && !b.disabled })()`,
+      '单元卷入口：评分按钮解锁', 6000)
+    await evaluate(`(document.querySelector('.rating-good').click(), true)`)
+    await sleep(150)
+  }
+  await waitFor(`!!document.querySelector('.finish-unit-exam')`, '单元卷入口：背完一页的完成页')
+  ok('背完一页的完成页直接给出本单元测试卷',
+    (await text('.finish-unit-exam')).includes('Unit 5 测试卷（66 词）'), await text('.finish-unit-exam'))
+  await click('.finish-unit-exam')
+  await waitFor(`!!document.querySelector('.exam-intro')`, '单元卷入口：从完成页进卷子')
+  eq('完成页入口进的还是 Unit 5 的卷子', await text('.intro-title'), 'Unit 5 单元测试卷')
 }
 
 // ============================================ 20. 无单元词本：整本翻页背记
