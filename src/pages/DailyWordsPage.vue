@@ -28,6 +28,31 @@
       </button>
     </div>
 
+    <!-- 选中单元：按每日任务量一页一页看，想多背就点下一页，不用等第二天 -->
+    <div v-if="unitGroup" class="page-pager unit-pager">
+      <button
+        type="button"
+        class="pager-btn unit-prev"
+        :disabled="unitPage <= 1"
+        @click="prevUnitPage"
+      >
+        ◀ 上一页
+      </button>
+      <span class="pager-text unit-pager-text">{{ unitPagerText }}</span>
+      <button
+        type="button"
+        class="pager-btn unit-next"
+        :disabled="unitPage >= unitPageCount"
+        @click="nextUnitPage"
+      >
+        下一页 ▶
+      </button>
+      <button type="button" class="pager-btn go-page" @click="goStudy">{{ activeUnitLabel }}</button>
+      <button type="button" class="pager-btn pager-exam" @click="goUnitExam(unitGroup.unit)">
+        📄 单元测试
+      </button>
+    </div>
+
     <!-- 没有单元的词本（中考高频 688 / 2000）：整本按每日任务量分页，可以往后翻着背 -->
     <div v-if="unitTabs.length <= 1 && wordStore.wordList.length" class="page-pager">
       <button
@@ -56,13 +81,13 @@
         <div v-for="g in visibleGroups" :key="g.key" class="unit-block">
           <div class="unit-head">
             <span class="unit-title">{{ g.label }}</span>
-            <span class="unit-count">{{ g.rows.length }} 词</span>
+            <span class="unit-count">{{ g.total || g.rows.length }} 词</span>
             <span v-if="examScoreOf(g.key)" class="unit-score">
               上次 {{ examScoreOf(g.key).score }}/{{ examScoreOf(g.key).total }}
             </span>
-            <div class="unit-actions" v-if="activeUnit !== 'today'">
+            <div class="unit-actions" v-if="unitTabs.length > 1">
               <el-button size="small" class="unit-exam" @click="goUnitExam(g.unit)">📄 单元测试</el-button>
-              <el-button size="small" class="unit-study" @click="goStudy">{{ activeUnitLabel }}</el-button>
+              <el-button v-if="activeUnit !== 'today'" size="small" class="unit-study" @click="goStudy">{{ activeUnitLabel }}</el-button>
             </div>
           </div>
           <p v-if="activeUnit !== 'today' && unitDone[g.key] && g.rows.length" class="unit-done-tip">
@@ -107,6 +132,26 @@
               </template>
             </el-table-column>
           </el-table>
+          <!-- 表尾再放一条翻页条：一页 30 词要往下滚，滚到底也能直接翻 -->
+          <div v-if="unitGroup && unitPageCount > 1" class="page-pager unit-pager unit-pager-bottom">
+            <button
+              type="button"
+              class="pager-btn unit-prev-bottom"
+              :disabled="unitPage <= 1"
+              @click="prevUnitPage"
+            >
+              ◀ 上一页
+            </button>
+            <span class="pager-text">{{ unitPagerText }}</span>
+            <button
+              type="button"
+              class="pager-btn unit-next-bottom"
+              :disabled="unitPage >= unitPageCount"
+              @click="nextUnitPage"
+            >
+              下一页 ▶
+            </button>
+          </div>
         </div>
       </template>
       <el-empty v-else description="今天还没有单词，先到「开始背诵」生成任务" />
@@ -123,7 +168,7 @@ import { useSpeech } from '../composables/useSpeech'
 import { syllableLine, splitSyllables } from '../utils/syllable'
 import { sentenceFor } from '../utils/sentences'
 import { getUnitExams, todayStr } from '../utils/profile'
-import { groupByUnit, pickUnitGroup, unitKey } from '../utils/units'
+import { groupByUnit, unitKey } from '../utils/units'
 
 const router = useRouter()
 const route = useRoute()
@@ -186,6 +231,8 @@ const unitDone = computed(() => {
 })
 /** 无单元词本的页码：0 = 今日任务，>0 = 整本第几页（每页 dailySize 词） */
 const activePage = ref(0)
+/** 单元视图的页码：从 1 开始，每页 dailySize 词，想多背就往后翻 */
+const unitPage = ref(1)
 const unitTabs = computed(() => (
   bookGroups.value.length > 1
     ? [
@@ -207,17 +254,40 @@ const pageRows = computed(() => {
 })
 const isTodayView = computed(() => activeUnit.value === 'today' && !activePage.value)
 
+/** 选中单元的那一组词（今日任务视图下为 null） */
+const unitGroup = computed(() => {
+  if (activeUnit.value === 'today' || activePage.value) return null
+  return bookGroups.value.find(g => g.key === activeUnit.value) || null
+})
+const unitTotal = computed(() => (unitGroup.value ? unitGroup.value.rows.length : 0))
+const unitPageCount = computed(() => Math.max(
+  1,
+  Math.ceil(unitTotal.value / Math.max(1, wordStore.dailySize))
+))
+/** 本页要列的词：整单元切成每页 dailySize 词 */
+const unitPageRows = computed(() => {
+  if (!unitGroup.value) return []
+  const size = Math.max(1, wordStore.dailySize)
+  const start = (unitPage.value - 1) * size
+  return unitGroup.value.rows.slice(start, start + size)
+})
+const unitPagerText = computed(
+  () => `第 ${unitPage.value} / ${unitPageCount.value} 页 · ${unitPageRows.value.length} 词（每页 ${wordStore.dailySize} 词）`
+)
+
 const visibleGroups = computed(() => {
   if (activePage.value) {
     return [{ key: 'page', label: `第 ${activePage.value} 页`, rows: pageRows.value }]
   }
   if (activeUnit.value === 'today') return todayGroups.value
-  // 选中某个单元就列整单元的全部词，背记时分页由背记页自己管
-  return pickUnitGroup(bookGroups.value, activeUnit.value)
+  // 选中某个单元：按每日任务量一页一页看，表头仍写整单元词数
+  const g = unitGroup.value
+  if (!g) return []
+  return [{ ...g, rows: unitPageRows.value, total: g.rows.length }]
 })
 
-/** 单元视图的按钮文案：整单元一起背 */
-const activeUnitLabel = computed(() => '背记本单元')
+/** 单元视图的按钮文案：一页一页背就说「背记本页」 */
+const activeUnitLabel = computed(() => (unitPageCount.value > 1 ? '背记本页' : '背记本单元'))
 
 const pagerText = computed(() => {
   if (!activePage.value) {
@@ -235,7 +305,7 @@ const studyLabel = computed(() => {
 /** 当前视图对应的背记范围 query，点「去背记」时带到 /study */
 function scopeQuery() {
   if (activePage.value) return { page: String(activePage.value) }
-  if (activeUnit.value !== 'today') return { unit: activeUnit.value }
+  if (activeUnit.value !== 'today') return { unit: activeUnit.value, page: String(unitPage.value) }
   return {}
 }
 
@@ -245,12 +315,13 @@ function goStudy() {
 
 /** el-table 就地换 data 会留下上一页的标签节点，切范围时整表重建最省事 */
 function tableKey(g) {
-  return `${g.key}-${activePage.value || activeUnit.value}`
+  return `${g.key}-${activePage.value || activeUnit.value}-${unitPage.value}`
 }
 
 function pickUnit(key) {
   activePage.value = 0
   activeUnit.value = key
+  unitPage.value = 1
 }
 
 function prevPage() {
@@ -263,7 +334,17 @@ function nextPage() {
   activePage.value += 1
 }
 
-/** 非「今日任务」时，副标题要说明：这是整本书该单元的词，其中几个在今天的任务里 */
+function prevUnitPage() {
+  if (unitPage.value <= 1) return
+  unitPage.value -= 1
+}
+
+function nextUnitPage() {
+  if (unitPage.value >= unitPageCount.value) return
+  unitPage.value += 1
+}
+
+/** 非「今日任务」时，副标题要说明：这是整本书该单元的词，现在看到第几页 */
 const viewSub = computed(() => {
   if (activePage.value) {
     return `第 ${activePage.value} / ${pageCount.value} 页 · ${pageRows.value.length} 词（每页 ${wordStore.dailySize} 词）`
@@ -272,8 +353,9 @@ const viewSub = computed(() => {
     return `共 ${todayRows.value.length} 词（每天 ${wordStore.dailySize} 词，可在「开始背诵」里调整）`
   }
   const g = visibleGroups.value[0]
-  const hit = g.rows.filter(r => r.today).length
-  return `${g.label} · ${g.rows.length} 词（整本${hit ? `，其中今天任务含 ${hit} 词` : ''}）`
+  const hit = (unitGroup.value?.rows || g.rows).filter(r => r.today).length
+  const pageText = unitPageCount.value > 1 ? ` · 第 ${unitPage.value} / ${unitPageCount.value} 页` : ''
+  return `${g.label} · 整本 ${g.total || g.rows.length} 词${pageText}（每页 ${wordStore.dailySize} 词${hit ? `，今天任务含 ${hit} 词` : ''}）`
 })
 
 /** 单元测试卷：带上单元号，测试卷页面按整个单元出题 */
@@ -290,11 +372,16 @@ watch(bookGroups, list => {
 watch(() => bookStore.currentBookId, () => {
   activeUnit.value = 'today'
   activePage.value = 0
+  unitPage.value = 1
   refreshUnitExams()
 })
 // 每日任务量改了或换词本，页码可能超出范围，夹回来
 watch([pageCount, () => wordStore.wordList.length], () => {
   if (activePage.value > pageCount.value) activePage.value = pageCount.value
+})
+watch(unitPageCount, () => {
+  if (unitPage.value > unitPageCount.value) unitPage.value = unitPageCount.value
+  if (unitPage.value < 1) unitPage.value = 1
 })
 
 onMounted(async () => {
@@ -308,10 +395,17 @@ onMounted(async () => {
   }
   refreshUnitExams()
   // 从背记页带过来的范围（/daily-words?unit=5&page=2、?page=2）直接定位到对应的表。
-  // unit 优先：单元视图下的 page 是背记页的第几页，不是整本翻页的页号。
+  // unit 优先：单元视图下的 page 是该单元的第几页，不是整本翻页的页号。
   const q = route.query
   if (q.unit !== undefined && q.unit !== null) {
-    activeUnit.value = String(q.unit)
+    const key = String(q.unit)
+    activeUnit.value = bookGroups.value.some(g => g.key === key) ? key : 'today'
+    if (activeUnit.value !== 'today' && q.page !== undefined && q.page !== null) {
+      unitPage.value = Math.min(
+        unitPageCount.value,
+        Math.max(1, Math.round(Number(q.page) || 1))
+      )
+    }
   } else if (q.page !== undefined && q.page !== null) {
     activePage.value = Math.min(pageCount.value, Math.max(1, Math.round(Number(q.page) || 1)))
   }
@@ -392,6 +486,10 @@ onMounted(async () => {
 .pager-btn:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary); }
 .pager-btn:disabled { opacity: .45; cursor: default; }
 .pager-text { font-size: 12px; color: var(--color-text-muted); }
+/* 单元视图的翻页条：页数说明要一眼看清，单元测试入口要有存在感 */
+.unit-pager .pager-text { color: var(--color-text-secondary); font-weight: 600; }
+.unit-pager .pager-exam { border-color: var(--color-primary); color: var(--color-primary); }
+.unit-pager-bottom { margin: 8px 0 4px 10px; }
 .unit-actions {
   margin-left: auto;
   display: flex;

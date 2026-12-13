@@ -2452,8 +2452,8 @@ section('18. 按单元背记 / 抽查：选了 Unit 5 就从 Unit 5 开始')
     await evaluate(`document.querySelector('.daily-words-page .unit-tab.active')?.dataset.unit || ''`), '5')
 }
 
-// ===================== 19. 单元整本列出：不再分批，背记页按每日任务量翻页
-section('19. 单元整本列出：不再分 1/3、2/3 批，背记页按每日词数翻页')
+// ===================== 19. 单元视图翻页：每页按每日任务量，单元测试入口一直显示
+section('19. 单元视图按每日词数翻页（下一页），每个单元都有测试卷入口')
 {
   const unitBook = await evaluate(`
     (() => {
@@ -2462,7 +2462,7 @@ section('19. 单元整本列出：不再分 1/3、2/3 批，背记页按每日�
       return hit ? hit.id : ''
     })()
   `)
-  ok('八上词本还在（整单元列出的前提）', !!unitBook)
+  ok('八上词本还在（单元分页的前提）', !!unitBook)
   const u5 = await evaluate(`
     JSON.parse(localStorage.getItem('word_review_local_words') || '[]')
       .filter(w => w.book_id === ${JSON.stringify(unitBook)})
@@ -2473,7 +2473,7 @@ section('19. 单元整本列出：不再分 1/3、2/3 批，背记页按每日�
   const u5w = u5.map(w => w.word)
   eq('Unit 5 共 66 词', u5.length, 66)
 
-  // 每日 20 词：单词表整单元一次列全，翻页只发生在背记页
+  // 每日 20 词：Unit 5 的 66 词切成 4 页，一页一页看
   await evaluate(`
     (() => {
       const sid = localStorage.getItem('word_review_current_student')
@@ -2486,10 +2486,10 @@ section('19. 单元整本列出：不再分 1/3、2/3 批，背记页按每日�
       return true
     })()
   `)
-  // 同路由只改 hash 不会重新挂载，这里必须整页重载，才算真的「打开就是整单元」
+  // 同路由只改 hash 不会重新挂载，这里必须整页重载，才算真的「打开就是今日任务」
   await navigate(`${BASE}/manifest.json`)
   await navigate(`${BASE}/#/daily-words`)
-  await waitFor(`document.querySelectorAll('.daily-words-page .unit-tab').length === 9`, '整单元：单元标签')
+  await waitFor(`document.querySelectorAll('.daily-words-page .unit-tab').length === 9`, '单元分页：单元标签')
   eq('Unit 1 标签只写词数 75',
     await text('.daily-words-page .unit-tab[data-unit="1"] .unit-tab-count'), '75')
   eq('Unit 5 标签只写词数 66',
@@ -2497,28 +2497,85 @@ section('19. 单元整本列出：不再分 1/3、2/3 批，背记页按每日�
   const tabs19 = await text('.daily-words-page .unit-tabs')
   ok('单元标签里不再有「批」字（不分 1/3、2/3）', !tabs19.includes('批'), tabs19)
 
+  // 单元刷完要做测试卷：入口不能藏在「先点进单元」里，今日任务视图下也得有
+  const blocks19 = await count('.daily-words-page .unit-block')
+  ok('今日任务视图下也列着单元块', blocks19 > 0, blocks19)
+  eq('今日任务视图下每个单元块都带「单元测试」入口',
+    await count('.daily-words-page .unit-block .unit-head .unit-exam'), blocks19)
+  eq('今日任务视图下不显示「背记本单元」（那是选中单元后的按钮）',
+    await count('.daily-words-page .unit-block .unit-study'), 0)
+
   await click('.daily-words-page .unit-tab[data-unit="5"]')
   await waitFor(`document.querySelector('.daily-words-page .unit-title')?.textContent.trim() === 'Unit 5'`,
-    '整单元：只看 Unit 5')
+    '单元分页：只看 Unit 5')
   eq('单元标题只写 Unit 5，不带批次', await text('.daily-words-page .unit-title'), 'Unit 5')
   eq('表头写整单元 66 词', await text('.daily-words-page .unit-count'), '66 词')
-  eq('单元表一次列全 66 词', await count('.daily-words-page .cell-word'), 66)
-  eq('列的就是整单元全部词',
+  eq('单元视图一页只列 20 词', await count('.daily-words-page .cell-word'), 20)
+  eq('第 1 页列的就是前 20 词',
     await evaluate(`(() => [...document.querySelectorAll('.daily-words-page .cell-word')].map(e => e.textContent.trim()))()`),
-    u5w)
+    u5w.slice(0, 20))
+  ok('翻页条写「第 1 / 4 页 · 20 词」',
+    (await text('.daily-words-page .unit-pager-text')).includes('第 1 / 4 页 · 20 词'),
+    await text('.daily-words-page .unit-pager-text'))
+  eq('第 1 页「上一页」不可点、「下一页」可点',
+    await evaluate(`[
+      document.querySelector('.daily-words-page .unit-pager .unit-prev').disabled,
+      document.querySelector('.daily-words-page .unit-pager .unit-next').disabled
+    ]`), [true, false])
   const sub19 = await text('.daily-words-page .page-sub')
-  ok('副标题说明这是整本该单元的词', sub19.includes('Unit 5 · 66 词'), sub19)
-  eq('单元里两个入口都写「背记本单元」',
+  ok('副标题写「Unit 5 · 整本 66 词」和当前第几页',
+    sub19.includes('Unit 5 · 整本 66 词') && sub19.includes('第 1 / 4 页'), sub19)
+  eq('单元里两个入口都写「背记本页」',
     [await text('.daily-words-page .unit-head .unit-study'), await text('.daily-words-page .go-study')],
-    ['背记本单元', '背记本单元'])
+    ['背记本页', '背记本页'])
   ok('单元表头带「单元测试」入口',
     (await text('.daily-words-page .unit-head .unit-exam')).includes('单元测试'),
     await text('.daily-words-page .unit-head .unit-exam'))
+  ok('翻页条上也有「单元测试」入口',
+    (await text('.daily-words-page .unit-pager .pager-exam')).includes('单元测试'),
+    await text('.daily-words-page .unit-pager .pager-exam'))
 
-  // 需求 1：整单元进背记页，按每日任务量分页，但不再等第二天
+  // 想多背一些就点「下一页」，不用等第二天
+  await click('.daily-words-page .unit-pager .unit-next')
+  await waitFor(`document.querySelector('.daily-words-page .unit-pager-text')?.textContent.includes('第 2 / 4 页')`,
+    '单元分页：翻到第 2 页')
+  eq('第 2 页列第 21–40 词',
+    await evaluate(`(() => [...document.querySelectorAll('.daily-words-page .cell-word')].map(e => e.textContent.trim()))()`),
+    u5w.slice(20, 40))
+  ok('副标题跟着翻到第 2 页',
+    (await text('.daily-words-page .page-sub')).includes('第 2 / 4 页'), await text('.daily-words-page .page-sub'))
+
+  // 表尾还有一条翻页条：一页 30 词要往下滚，滚到底也能继续翻
+  await click('.daily-words-page .unit-pager-bottom .unit-next-bottom')
+  await waitFor(`document.querySelector('.daily-words-page .unit-pager-text')?.textContent.includes('第 3 / 4 页')`,
+    '单元分页：表尾翻到第 3 页')
+  await click('.daily-words-page .unit-pager-bottom .unit-next-bottom')
+  await waitFor(`document.querySelector('.daily-words-page .unit-pager-text')?.textContent.includes('第 4 / 4 页')`,
+    '单元分页：表尾翻到第 4 页')
+  eq('最后一页只列 6 词', await count('.daily-words-page .cell-word'), 6)
+  eq('最后一页列第 61–66 词',
+    await evaluate(`(() => [...document.querySelectorAll('.daily-words-page .cell-word')].map(e => e.textContent.trim()))()`),
+    u5w.slice(60, 66))
+  eq('最后一页「下一页」上下两条都不可点',
+    await evaluate(`[
+      document.querySelector('.daily-words-page .unit-pager .unit-next').disabled,
+      document.querySelector('.daily-words-page .unit-pager-bottom .unit-next-bottom').disabled
+    ]`), [true, true])
+
+  // 退回第 1 页
+  for (let i = 0; i < 3; i++) await click('.daily-words-page .unit-pager .unit-prev')
+  await waitFor(`document.querySelector('.daily-words-page .unit-pager-text')?.textContent.includes('第 1 / 4 页')`,
+    '单元分页：退回第 1 页')
+  eq('退回第 1 页列的还是前 20 词',
+    await evaluate(`(() => [...document.querySelectorAll('.daily-words-page .cell-word')].map(e => e.textContent.trim()))()`),
+    u5w.slice(0, 20))
+
+  // 需求 1：进背记页也是同一页，按每日任务量分页，但不再等第二天
   await click('.daily-words-page .unit-head .unit-study')
   await waitFor(`!!document.querySelector('.flashcard-mode .word-text')`, '整单元：进入背记')
   await waitFor(`location.hash.includes('unit=5')`, '整单元：hash 带 unit=5')
+  ok('背记链接带上第 1 页（可以收藏这一页）',
+    (await evaluate('location.hash')).includes('page=1'), await evaluate('location.hash'))
   eq('范围条 = 今日任务 + 8 个单元', await count('.scope-bar .scope-tab'), 9)
   eq('范围条选中 Unit 5',
     await evaluate(`document.querySelector('.scope-bar .scope-tab.active')?.dataset.scope || ''`), '5')
@@ -2575,6 +2632,16 @@ section('19. 单元整本列出：不再分 1/3、2/3 批，背记页按每日�
   await waitFor(`!!document.querySelector('.spelling-mode .mean-display')`, '整单元：拼写渲染')
   const spellProg19 = await text('.spelling-progress')
   ok('拼写也是同一页 20 词', /^Unit 5 \d+\/20$/.test(spellProg19), spellProg19)
+
+  // 背记页回单词表：带着 unit + page 回去，落在同一单元同一页
+  await click('.entry-row .entry-daily')
+  await waitFor(`document.querySelector('.daily-words-page .unit-pager-text')?.textContent.includes('第 3 / 4 页')`,
+    '单元分页：回单词表落在第 3 页')
+  eq('回单词表后选中的还是 Unit 5',
+    await evaluate(`document.querySelector('.daily-words-page .unit-tab.active')?.dataset.unit || ''`), '5')
+  eq('回单词表第 3 页列第 41–60 词',
+    await evaluate(`(() => [...document.querySelectorAll('.daily-words-page .cell-word')].map(e => e.textContent.trim()))()`),
+    u5w.slice(40, 60))
 
   // 第 1 页全背过之后再进来：自动接着第 2 页，但翻页仍然可以自己点
   await evaluate(`
